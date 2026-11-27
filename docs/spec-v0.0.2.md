@@ -1,0 +1,35 @@
+# ImageThemeExtractor V 0.0.2 Specification
+
+## Overview
+
+V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enhancements while preserving the headless `core/` vs. PySide6 `ui/` separation.
+
+## 1. Click-to-Lock Swatches
+
+- Each swatch card in `ResultsPanelWidget` provides a checkable **Lock / Locked** toggle (`ColorCardWidget.lock_button`).
+- Locking a swatch pins its raw extracted RGB color at its exact slot index (`_locked_raw_colors: dict[int, RGB]`).
+- During re-extraction (`extract_palette(..., locked_colors=...)`):
+  - Locked colors seed the OKLab reference set (`ref_lab`, `ref_L`) so unlocked candidates are selected with full awareness of perceptual distance and lightness contrast against pinned swatches.
+  - In **Gradient** mode, the first locked swatch serves as the hue-family anchor so newly extracted colors extend that tonal ramp.
+  - Locked swatches stay at their exact indices; unlocked indices receive newly chosen colors.
+- Post-extraction OKLCH modifiers still apply uniformly to the full palette for visual harmony, while the underlying raw locked colors remain pinned across ternary changes and re-extractions.
+
+## 2. Manual Role Swapping
+
+- Each swatch card displays an interactive role selector (`ColorCardWidget.role_combo`) containing the active roles for the current color count (`2..8`):
+  `Background`, `Text`, `Accent`, `Surface`, `Accent 2`, `Muted`, `Border`, `Highlight`.
+- Choosing a different role invokes `swap_theme_role(assignment, colors, index, new_role)` in `core/theme_roles.py`, swapping roles 1-to-1 with the current holder and immediately updating `ExampleSceneWidget` and `ResultsPanelWidget`.
+- Swapped role assignments persist across live modifier slider adjustments and re-extractions (when `num_colors` matches).
+- Clicking **Auto Roles** clears custom swaps and restores `assign_theme_roles()`.
+
+## 3. Save & Load Presets
+
+- `core/presets.py` defines `ThemePreset` (schema v1 JSON) and `PresetStore` storing `.json` files in `~/.imagethemeextractor/presets/` (injectable `preset_dir` for testing).
+- Each preset persists:
+  - `name`
+  - `extraction`: `num_colors`, normalized `weights` (`dominant`, `disparate`, `gradient`), and `seed`
+  - `modifiers`: `warmth`, `saturation`, `lightness`, `depth`
+  - Optional `colors` (raw extracted RGBs) and `role_by_index` when a palette is currently active
+- The **Preset** bar in `Extract Settings` supports **Apply**, **Save**, and **Delete**:
+  - **Apply** with an image loaded restores extraction settings and modifiers and re-extracts from the active photograph (preserving saved role ordering if counts match).
+  - **Apply** with no image loaded restores saved `colors`, `modifiers`, and `role_by_index` directly into `Example Scene` and `Extract Results`.

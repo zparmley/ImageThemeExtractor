@@ -30,6 +30,8 @@ class DistributionWeights:
         total = d + s + g
         if total <= 1e-12:
             return DistributionWeights(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+        if abs(total - 1.0) <= 1e-12:
+            return DistributionWeights(d, s, g)
         return DistributionWeights(d / total, s / total, g / total)
 
 

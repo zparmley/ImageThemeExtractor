@@ -1,4 +1,4 @@
-"""Extract Results panel displaying swatch cards and clipboard export controls."""
+"""Extract Results panel displaying swatch cards, lock/role controls, and export controls."""
 
 from __future__ import annotations
 
@@ -21,31 +21,40 @@ from PySide6.QtWidgets import (
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.exporters import ExportFormat, export_palette
 from imagethemeextractor.core.models import RGB, ThemeAssignment
+from imagethemeextractor.core.theme_roles import active_roles_for_count
 
 
 class ColorCardWidget(QFrame):
-    """Single swatch card showing color chip on left and RGB/Hex/Role on right."""
+    """Single swatch card with click-to-copy, semantic role selector, and lock button."""
 
     clicked = Signal(str)
+    lockToggled = Signal(int, bool)
+    roleChangeRequested = Signal(int, str)
 
-    def __init__(self, rgb: RGB, role: str = "", parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        index: int,
+        rgb: RGB,
+        role: str = "",
+        available_roles: Sequence[str] = (),
+        locked: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
+        self._index = index
         self._rgb = rgb
         self._hex = rgb_to_hex(rgb)
         self.setObjectName("colorCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"Click to copy {self._hex}")
-        self.setStyleSheet(
-            "QFrame#colorCard { background-color: #FFFFFF; border: 1px solid #D5DAE2; border-radius: 6px; }"
-            "QFrame#colorCard:hover { border: 1px solid #8A96A8; }"
-        )
+        self.setToolTip(f"Click swatch or code to copy {self._hex}")
+        self._apply_card_style(locked)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 6, 10, 6)
-        layout.setSpacing(10)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(8)
 
         swatch = QFrame()
-        swatch.setFixedSize(48, 32)
+        swatch.setFixedSize(44, 30)
         qcol = QColor(*rgb)
         swatch.setStyleSheet(
             f"background-color: {qcol.name()}; border: 1px solid rgba(0, 0, 0, 0.16); border-radius: 4px;"
@@ -55,23 +64,84 @@ class ColorCardWidget(QFrame):
         info_col = QVBoxLayout()
         info_col.setSpacing(1)
         rgb_label = QLabel(f"rgb({rgb[0]}, {rgb[1]}, {rgb[2]})")
-        rgb_label.setStyleSheet("font-family: Menlo, Monaco, monospace; font-size: 11.5px; color: #1F242D; border: none;")
+        rgb_label.setStyleSheet(
+            "font-family: Menlo, Monaco, monospace; font-size: 11px; color: #1F242D; border: none; background: transparent;"
+        )
         hex_label = QLabel(self._hex)
-        hex_label.setStyleSheet("font-family: Menlo, Monaco, monospace; font-size: 10.5px; color: #646D7A; border: none;")
+        hex_label.setStyleSheet(
+            "font-family: Menlo, Monaco, monospace; font-size: 10px; color: #646D7A; border: none; background: transparent;"
+        )
         info_col.addWidget(rgb_label)
         info_col.addWidget(hex_label)
         layout.addLayout(info_col, stretch=1)
 
-        if role:
-            role_pill = QLabel(role)
-            role_pill.setStyleSheet(
-                "background-color: #EEF1F6; color: #4A5362; border-radius: 9px; "
-                "padding: 2px 8px; font-size: 10px; font-weight: 600; border: none;"
+        self.role_combo = QComboBox()
+        self.role_combo.setMinimumWidth(98)
+        self.role_combo.setToolTip("Reassign semantic role (swaps with current holder)")
+        roles = list(available_roles) if available_roles else ([role] if role else [])
+        self.role_combo.blockSignals(True)
+        for item in roles:
+            self.role_combo.addItem(item)
+        if role and role in roles:
+            self.role_combo.setCurrentText(role)
+        self.role_combo.blockSignals(False)
+        self.role_combo.setVisible(bool(roles))
+        self.role_combo.currentTextChanged.connect(
+            lambda new_role: self.roleChangeRequested.emit(self._index, new_role)
+        )
+        layout.addWidget(self.role_combo)
+
+        self.lock_button = QPushButton("Locked" if locked else "Lock")
+        self.lock_button.setCheckable(True)
+        self.lock_button.setChecked(locked)
+        self.lock_button.setFixedWidth(64)
+        self.lock_button.setToolTip("Pin this swatch across re-extractions")
+        self._apply_lock_button_style(locked)
+        self.lock_button.toggled.connect(self._on_lock_toggled)
+        layout.addWidget(self.lock_button)
+
+    def _apply_card_style(self, locked: bool) -> None:
+        if locked:
+            self.setStyleSheet(
+                "QFrame#colorCard { background-color: #F4F8FF; border: 1.5px solid #2E6CDC; border-radius: 6px; }"
+                "QFrame#colorCard:hover { border: 1.5px solid #2157BD; }"
             )
-            layout.addWidget(role_pill)
+        else:
+            self.setStyleSheet(
+                "QFrame#colorCard { background-color: #FFFFFF; border: 1px solid #D5DAE2; border-radius: 6px; }"
+                "QFrame#colorCard:hover { border: 1px solid #8A96A8; }"
+            )
+
+    def _apply_lock_button_style(self, locked: bool) -> None:
+        if locked:
+            self.lock_button.setStyleSheet(
+                "QPushButton { background-color: #E3EDFF; color: #1E54BA; border: 1px solid #86ADEE; "
+                "border-radius: 4px; padding: 3px 6px; font-size: 11px; font-weight: 600; }"
+            )
+        else:
+            self.lock_button.setStyleSheet(
+                "QPushButton { background-color: #FFFFFF; color: #4A5362; border: 1px solid #C6CDD8; "
+                "border-radius: 4px; padding: 3px 6px; font-size: 11px; font-weight: 500; }"
+            )
+
+    def _on_lock_toggled(self, checked: bool) -> None:
+        self.lock_button.setText("Locked" if checked else "Lock")
+        self._apply_card_style(checked)
+        self._apply_lock_button_style(checked)
+        self.lockToggled.emit(self._index, checked)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
+            target = self.childAt(event.position().toPoint())
+            if target is not None and (
+                target is self.role_combo
+                or self.role_combo.isAncestorOf(target)
+                or target is self.lock_button
+                or self.lock_button.isAncestorOf(target)
+            ):
+                super().mousePressEvent(event)
+                return
+
             clipboard = QGuiApplication.clipboard()
             if clipboard is not None:
                 clipboard.setText(self._hex)
@@ -82,10 +152,13 @@ class ColorCardWidget(QFrame):
 
 
 class ResultsPanelWidget(QWidget):
-    """Scrollable swatch list and export dropdown + clipboard button."""
+    """Scrollable swatch list, auto-role reset, and export dropdown + clipboard button."""
 
     colorCopied = Signal(str)
     paletteExported = Signal(str, object)
+    lockToggled = Signal(int, bool)
+    roleChangeRequested = Signal(int, str)
+    autoRolesRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -115,9 +188,16 @@ class ResultsPanelWidget(QWidget):
         self._scroll.setWidget(self._list_container)
         layout.addWidget(self._scroll, stretch=1)
 
-        # Bottom-right export bar
+        # Bottom bar: Auto Roles (left) + Export format & button (right)
         export_bar = QHBoxLayout()
         export_bar.setSpacing(8)
+
+        self.auto_roles_button = QPushButton("Auto Roles")
+        self.auto_roles_button.setEnabled(False)
+        self.auto_roles_button.setToolTip("Restore automatic semantic role assignment")
+        self.auto_roles_button.clicked.connect(self.autoRolesRequested.emit)
+        export_bar.addWidget(self.auto_roles_button)
+
         export_bar.addStretch(1)
 
         self.export_combo = QComboBox()
@@ -145,37 +225,59 @@ class ResultsPanelWidget(QWidget):
         fmt = self.export_combo.currentData()
         return fmt if isinstance(fmt, ExportFormat) else ExportFormat.JSON_RGB
 
-    def set_palette(self, colors: Sequence[RGB], assignment: ThemeAssignment | None = None) -> None:
+    def set_palette(
+        self,
+        colors: Sequence[RGB],
+        assignment: ThemeAssignment | None = None,
+        locked_indices: set[int] | None = None,
+    ) -> None:
         self._clear_cards()
         self._colors = list(colors)
 
         if not self._colors:
             self._empty_label.show()
+            self.auto_roles_button.setEnabled(False)
             self.export_combo.setEnabled(False)
             self.export_button.setEnabled(False)
             return
 
         self._empty_label.hide()
         roles = assignment.role_by_index if assignment is not None else [""] * len(self._colors)
+        available_roles = (
+            active_roles_for_count(len(self._colors))
+            if assignment is not None and 2 <= len(self._colors) <= 8
+            else ()
+        )
+        locked_set = locked_indices or set()
 
-        # Insert before the trailing stretch
         insert_pos = max(0, self._list_layout.count() - 1)
         for idx, rgb in enumerate(self._colors):
             role = roles[idx] if idx < len(roles) else ""
-            card = ColorCardWidget(rgb, role=role)
+            card = ColorCardWidget(
+                index=idx,
+                rgb=rgb,
+                role=role,
+                available_roles=available_roles,
+                locked=(idx in locked_set),
+            )
             card.clicked.connect(self.colorCopied.emit)
+            card.lockToggled.connect(self.lockToggled.emit)
+            card.roleChangeRequested.connect(self.roleChangeRequested.emit)
             self._list_layout.insertWidget(insert_pos + idx, card)
             self._cards.append(card)
 
+        self.auto_roles_button.setEnabled(True)
         self.export_combo.setEnabled(True)
         self.export_button.setEnabled(True)
 
     def clear(self) -> None:
-        self.set_palette([], None)
+        self.set_palette([], None, None)
 
     def _clear_cards(self) -> None:
         for card in self._cards:
             self._list_layout.removeWidget(card)
+            card.hide()
+            card.setParent(None)
             card.deleteLater()
         self._cards.clear()
 

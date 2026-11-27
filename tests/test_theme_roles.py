@@ -3,7 +3,11 @@
 import pytest
 
 from imagethemeextractor.core.color_space import wcag_contrast_ratio
-from imagethemeextractor.core.theme_roles import assign_theme_roles
+from imagethemeextractor.core.theme_roles import (
+    assign_theme_roles,
+    build_theme_assignment,
+    swap_theme_role,
+)
 
 FULL_8 = [
     (245, 246, 248),
@@ -29,3 +33,24 @@ def test_assign_theme_roles_covers_all_indices_and_legible_text(k: int) -> None:
 
     # Background and Text should form a high-contrast pair
     assert wcag_contrast_ratio(assignment.background, assignment.text) >= 4.5
+
+
+def test_swap_theme_role_and_validation() -> None:
+    colors = FULL_8[:4]
+    assignment = assign_theme_roles(colors)
+    bg_idx = assignment.index_by_role["Background"]
+    accent_idx = assignment.index_by_role["Accent"]
+
+    # No-op swap returns same assignment
+    same = swap_theme_role(assignment, colors, bg_idx, "Background")
+    assert same is assignment
+
+    # Swapping Background <-> Accent swaps both slots cleanly
+    swapped = swap_theme_role(assignment, colors, bg_idx, "Accent")
+    assert swapped.role_by_index[bg_idx] == "Accent"
+    assert swapped.role_by_index[accent_idx] == "Background"
+    assert swapped.background == colors[accent_idx]
+    assert swapped.accent == colors[bg_idx]
+
+    with pytest.raises(ValueError):
+        build_theme_assignment(colors, ["Background", "Background", "Accent", "Surface"])

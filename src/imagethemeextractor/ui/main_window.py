@@ -7,10 +7,12 @@ from pathlib import Path
 from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -24,13 +26,20 @@ from PySide6.QtWidgets import (
 from imagethemeextractor.core.exporters import ExportFormat
 from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import (
+    RGB,
     DistributionWeights,
     ExtractionConfig,
     ModifierConfig,
     PaletteResult,
+    ThemeAssignment,
 )
 from imagethemeextractor.core.modifiers import apply_modifiers
-from imagethemeextractor.core.theme_roles import assign_theme_roles
+from imagethemeextractor.core.presets import DEFAULT_PRESETS_DIR, PresetStore, ThemePreset
+from imagethemeextractor.core.theme_roles import (
+    assign_theme_roles,
+    build_theme_assignment,
+    swap_theme_role,
+)
 from imagethemeextractor.ui.widgets.example_scene import ExampleSceneWidget
 from imagethemeextractor.ui.widgets.image_view import ImageViewWidget
 from imagethemeextractor.ui.widgets.results_panel import ResultsPanelWidget
@@ -40,14 +49,19 @@ from imagethemeextractor.ui.widgets.ternary_picker import TernaryPickerWidget
 class MainWindow(QMainWindow):
     """Primary ImageThemeExtractor application window."""
 
-    def __init__(self) -> None:
+    def __init__(self, preset_dir: Path | None = None) -> None:
         super().__init__()
         self.setWindowTitle("ImageThemeExtractor")
-        self.resize(1040, 700)
+        self.resize(1080, 720)
 
+        self.preset_store = PresetStore(preset_dir or DEFAULT_PRESETS_DIR)
         self._image_path: Path | None = None
         self._pil_image: Image.Image | None = None
         self._raw_result: PaletteResult | None = None
+        self._locked_raw_colors: dict[int, RGB] = {}
+        self._custom_role_by_index: list[str] | None = None
+        self._current_assignment: ThemeAssignment | None = None
+        self._current_modified_colors: list[RGB] = []
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -88,16 +102,44 @@ class MainWindow(QMainWindow):
         self.results_panel = ResultsPanelWidget()
         self.results_panel.colorCopied.connect(self._on_color_copied)
         self.results_panel.paletteExported.connect(self._on_palette_exported)
+        self.results_panel.lockToggled.connect(self._on_lock_toggled)
+        self.results_panel.roleChangeRequested.connect(self._on_role_change_requested)
+        self.results_panel.autoRolesRequested.connect(self._on_auto_roles_requested)
         results_layout.addWidget(self.results_panel)
         grid.addWidget(results_box, 1, 1)
 
-        self.statusBar().showMessage("Ready — load a photograph to begin")
+        self._refresh_preset_list()
+        self.statusBar().showMessage("Ready — load a photograph or apply a saved preset")
 
     def _build_settings_group(self) -> QGroupBox:
         box = QGroupBox("Extract Settings")
         root = QVBoxLayout(box)
         root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(10)
+        root.setSpacing(8)
+
+        # Top preset bar
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        preset_lbl = QLabel("Preset")
+        preset_row.addWidget(preset_lbl)
+
+        self.preset_combo = QComboBox()
+        self.preset_combo.setMinimumWidth(140)
+        preset_row.addWidget(self.preset_combo, stretch=1)
+
+        self.apply_preset_button = QPushButton("Apply")
+        self.apply_preset_button.clicked.connect(self._apply_selected_preset)
+        preset_row.addWidget(self.apply_preset_button)
+
+        self.save_preset_button = QPushButton("Save")
+        self.save_preset_button.clicked.connect(self._prompt_save_preset)
+        preset_row.addWidget(self.save_preset_button)
+
+        self.delete_preset_button = QPushButton("Delete")
+        self.delete_preset_button.clicked.connect(self.delete_selected_preset)
+        preset_row.addWidget(self.delete_preset_button)
+
+        root.addLayout(preset_row)
 
         # Middle split: Ternary picker (left) + Color count & 4 modifiers (right)
         body = QHBoxLayout()
@@ -107,7 +149,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self.ternary_picker, stretch=5)
 
         controls_col = QVBoxLayout()
-        controls_col.setSpacing(7)
+        controls_col.setSpacing(6)
 
         # Number of colors [2..8]
         count_row = QHBoxLayout()
@@ -197,6 +239,21 @@ class MainWindow(QMainWindow):
 
         return _handler
 
+    def _set_modifier_sliders(self, modifiers: ModifierConfig) -> None:
+        values = {
+            "warmth": round(modifiers.warmth * 100),
+            "saturation": round(modifiers.saturation * 100),
+            "lightness": round(modifiers.lightness * 100),
+            "depth": round(modifiers.depth * 100),
+        }
+        for key, slider in self.modifier_sliders.items():
+            val = values[key]
+            slider.blockSignals(True)
+            slider.setValue(val)
+            slider.blockSignals(False)
+            prefix = "+" if val > 0 else ""
+            self._modifier_labels[key].setText(f"{prefix}{val}")
+
     def current_extraction_config(self) -> ExtractionConfig:
         return ExtractionConfig(
             num_colors=int(self.color_count_spin.value()),
@@ -210,6 +267,108 @@ class MainWindow(QMainWindow):
             lightness=self.modifier_sliders["lightness"].value() / 100.0,
             depth=self.modifier_sliders["depth"].value() / 100.0,
         )
+
+    def _refresh_preset_list(self, select_name: str | None = None) -> None:
+        presets = self.preset_store.list_presets()
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        if not presets:
+            self.preset_combo.addItem("No saved presets", None)
+            self.preset_combo.setEnabled(False)
+            self.apply_preset_button.setEnabled(False)
+            self.delete_preset_button.setEnabled(False)
+        else:
+            for preset in presets:
+                self.preset_combo.addItem(preset.name, preset.name)
+            self.preset_combo.setEnabled(True)
+            self.apply_preset_button.setEnabled(True)
+            self.delete_preset_button.setEnabled(True)
+            if select_name:
+                idx = self.preset_combo.findData(select_name)
+                if idx >= 0:
+                    self.preset_combo.setCurrentIndex(idx)
+        self.preset_combo.blockSignals(False)
+
+    def _prompt_save_preset(self) -> None:
+        default_name = self.preset_combo.currentData() or "My Theme Preset"
+        name, ok = QInputDialog.getText(self, "Save Preset", "Preset name:", text=str(default_name))
+        if not ok or not name.strip():
+            return
+        try:
+            self.save_preset_by_name(name.strip())
+        except Exception as exc:
+            QMessageBox.warning(self, "Save Preset Failed", str(exc))
+
+    def save_preset_by_name(self, name: str) -> ThemePreset:
+        extraction = self.current_extraction_config()
+        modifiers = self.current_modifier_config()
+        colors = list(self._raw_result.raw_colors) if self._raw_result is not None else None
+        roles = (
+            list(self._current_assignment.role_by_index)
+            if self._current_assignment is not None and colors is not None
+            else None
+        )
+        preset = ThemePreset(
+            name=name,
+            extraction=extraction,
+            modifiers=modifiers,
+            colors=colors,
+            role_by_index=roles,
+        )
+        self.preset_store.save_preset(preset)
+        self._refresh_preset_list(select_name=preset.name)
+        self.statusBar().showMessage(f"Saved preset '{preset.name}'", 3000)
+        return preset
+
+    def _apply_selected_preset(self) -> None:
+        name = self.preset_combo.currentData()
+        if isinstance(name, str) and name:
+            self.apply_preset_by_name(name)
+
+    def apply_preset_by_name(self, name: str) -> bool:
+        try:
+            preset = self.preset_store.load_preset(name)
+        except Exception as exc:
+            QMessageBox.warning(self, "Load Preset Failed", str(exc))
+            return False
+
+        self.color_count_spin.setValue(preset.extraction.num_colors)
+        self.ternary_picker.set_weights(preset.extraction.weights, emit_signal=False)
+        self._set_modifier_sliders(preset.modifiers)
+        self._locked_raw_colors.clear()
+        self._custom_role_by_index = (
+            list(preset.role_by_index)
+            if preset.role_by_index and len(preset.role_by_index) == preset.extraction.num_colors
+            else None
+        )
+
+        if self._pil_image is not None:
+            self.extract_current_image()
+            self.statusBar().showMessage(f"Applied preset '{preset.name}' to loaded image", 3000)
+            return True
+
+        if preset.colors is not None:
+            self._raw_result = PaletteResult(
+                raw_colors=list(preset.colors),
+                prominences=[0.0] * len(preset.colors),
+                config=preset.extraction,
+            )
+            self._refresh_modified_palette()
+            self.statusBar().showMessage(f"Loaded saved palette from preset '{preset.name}'", 3000)
+            return True
+
+        self.statusBar().showMessage(f"Applied preset settings '{preset.name}' (load an image to extract)", 3000)
+        return True
+
+    def delete_selected_preset(self) -> bool:
+        name = self.preset_combo.currentData()
+        if not isinstance(name, str) or not name:
+            return False
+        removed = self.preset_store.delete_preset(name)
+        self._refresh_preset_list()
+        if removed:
+            self.statusBar().showMessage(f"Deleted preset '{name}'", 3000)
+        return removed
 
     def _open_file_dialog(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
@@ -233,6 +392,10 @@ class MainWindow(QMainWindow):
         self._image_path = resolved
         self._pil_image = img
         self._raw_result = None
+        self._locked_raw_colors.clear()
+        self._custom_role_by_index = None
+        self._current_assignment = None
+        self._current_modified_colors = []
         self.image_view.set_pil_image(img)
         self.example_scene.clear()
         self.results_panel.clear()
@@ -244,31 +407,81 @@ class MainWindow(QMainWindow):
         if self._pil_image is None:
             return
         config = self.current_extraction_config()
-        self._raw_result = extract_palette(self._pil_image, config)
+        self._locked_raw_colors = {
+            idx: rgb for idx, rgb in self._locked_raw_colors.items() if 0 <= idx < config.num_colors
+        }
+        if self._custom_role_by_index is not None and len(self._custom_role_by_index) != config.num_colors:
+            self._custom_role_by_index = None
+
+        self._raw_result = extract_palette(
+            self._pil_image,
+            config,
+            locked_colors=self._locked_raw_colors or None,
+        )
         self._refresh_modified_palette()
         name = self._image_path.name if self._image_path is not None else "image"
-        self.statusBar().showMessage(f"Extracted {config.num_colors} colors from {name}")
+        lock_note = f" ({len(self._locked_raw_colors)} locked)" if self._locked_raw_colors else ""
+        self.statusBar().showMessage(f"Extracted {config.num_colors} colors from {name}{lock_note}")
 
     def _refresh_modified_palette(self) -> None:
         if self._raw_result is None:
             return
         modified = apply_modifiers(self._raw_result.raw_colors, self.current_modifier_config())
-        assignment = assign_theme_roles(modified)
+        if self._custom_role_by_index is not None and len(self._custom_role_by_index) == len(modified):
+            assignment = build_theme_assignment(modified, self._custom_role_by_index)
+        else:
+            assignment = assign_theme_roles(modified)
+
+        self._current_modified_colors = modified
+        self._current_assignment = assignment
         self.example_scene.set_palette(modified, assignment)
-        self.results_panel.set_palette(modified, assignment)
+        self.results_panel.set_palette(
+            modified,
+            assignment,
+            locked_indices=set(self._locked_raw_colors.keys()),
+        )
+
+    def _on_lock_toggled(self, index: int, locked: bool) -> None:
+        if self._raw_result is None or not (0 <= index < len(self._raw_result.raw_colors)):
+            return
+        if locked:
+            self._locked_raw_colors[index] = self._raw_result.raw_colors[index]
+            self.statusBar().showMessage(f"Locked swatch {index + 1}", 2500)
+        else:
+            self._locked_raw_colors.pop(index, None)
+            self.statusBar().showMessage(f"Unlocked swatch {index + 1}", 2500)
+
+    def _on_role_change_requested(self, index: int, new_role: str) -> None:
+        if self._current_assignment is None or not self._current_modified_colors:
+            return
+        updated = swap_theme_role(self._current_assignment, self._current_modified_colors, index, new_role)
+        if updated is self._current_assignment:
+            return
+        self._custom_role_by_index = list(updated.role_by_index)
+        self._current_assignment = updated
+        self.example_scene.set_palette(self._current_modified_colors, updated)
+        self.results_panel.set_palette(
+            self._current_modified_colors,
+            updated,
+            locked_indices=set(self._locked_raw_colors.keys()),
+        )
+        self.statusBar().showMessage(f"Assigned swatch {index + 1} to {new_role}", 2500)
+
+    def _on_auto_roles_requested(self) -> None:
+        self._custom_role_by_index = None
+        if self._raw_result is not None:
+            self._refresh_modified_palette()
+            self.statusBar().showMessage("Restored automatic semantic roles", 2500)
 
     def reset_settings(self) -> None:
         self.color_count_spin.setValue(4)
         self.ternary_picker.set_weights(DistributionWeights.BALANCED, emit_signal=False)
-        for slider in self.modifier_sliders.values():
-            slider.blockSignals(True)
-            slider.setValue(0)
-            slider.blockSignals(False)
-        for lbl in self._modifier_labels.values():
-            lbl.setText("0")
+        self._set_modifier_sliders(ModifierConfig())
+        self._locked_raw_colors.clear()
+        self._custom_role_by_index = None
         if self._raw_result is not None:
             self._refresh_modified_palette()
-        self.statusBar().showMessage("Reset extraction settings and modifiers to defaults")
+        self.statusBar().showMessage("Reset extraction settings, locks, roles, and modifiers to defaults")
 
     def _on_color_copied(self, hex_code: str) -> None:
         self.statusBar().showMessage(f"Copied {hex_code} to clipboard", 3000)

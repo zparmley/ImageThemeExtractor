@@ -52,8 +52,8 @@ def test_ternary_barycentric_roundtrip_and_clamping() -> None:
     assert clamped.disparate >= 0.0 and clamped.gradient >= 0.0
 
 
-def test_main_window_end_to_end_flow(qapp: QApplication) -> None:
-    window = MainWindow()
+def test_main_window_end_to_end_flow(qapp: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(preset_dir=tmp_path)
     assert not window.extract_button.isEnabled()
 
     assert window.load_image(MOCKUP_IMAGE)
@@ -95,7 +95,8 @@ def test_main_window_end_to_end_flow(qapp: QApplication) -> None:
         window.example_scene.set_palette(sub, assign_theme_roles(sub))
         assert window.example_scene.active_color_count == k
 
-    # Restore extracted modified palette and verify all 4 export formats to clipboard
+    # Restore extracted unmodified palette and verify all 4 export formats to clipboard
+    window.reset_button.click()
     window.extract_button.click()
     qapp.processEvents()
     current = window.results_panel.current_colors
@@ -114,3 +115,67 @@ def test_main_window_end_to_end_flow(qapp: QApplication) -> None:
     assert all(slider.value() == 0 for slider in window.modifier_sliders.values())
     assert window.results_panel.current_colors == initial_colors
     window.close()
+
+
+def test_main_window_lock_role_swap_and_presets(qapp: QApplication, tmp_path: Path) -> None:
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.load_image(MOCKUP_IMAGE)
+    win.color_count_spin.setValue(4)
+    win.extract_button.click()
+    qapp.processEvents()
+
+    # 1. Lock swatch 0, change ternary to Disparate, re-extract -> swatch 0 stays pinned
+    pinned_rgb = win.results_panel.current_colors[0]
+    win.results_panel.cards[0].lock_button.click()
+    qapp.processEvents()
+    assert win.results_panel.cards[0].lock_button.text() == "Locked"
+
+    win.ternary_picker.set_weights(DistributionWeights(0.0, 1.0, 0.0), emit_signal=True)
+    win.extract_button.click()
+    qapp.processEvents()
+    assert win.results_panel.current_colors[0] == pinned_rgb
+    assert win.results_panel.cards[0].lock_button.isChecked()
+
+    # 2. Swap role of swatch 0 with swatch 1's role and verify peer swap + modifier persistence
+    role0_before = win.results_panel.cards[0].role_combo.currentText()
+    role1_before = win.results_panel.cards[1].role_combo.currentText()
+    assert role0_before != role1_before
+
+    win.results_panel.cards[0].role_combo.setCurrentText(role1_before)
+    qapp.processEvents()
+    assert win.results_panel.cards[0].role_combo.currentText() == role1_before
+    assert win.results_panel.cards[1].role_combo.currentText() == role0_before
+
+    # Moving a modifier keeps the swapped roles
+    win.modifier_sliders["warmth"].setValue(35)
+    qapp.processEvents()
+    assert win.results_panel.cards[0].role_combo.currentText() == role1_before
+    assert win.results_panel.cards[1].role_combo.currentText() == role0_before
+
+    # Save preset with custom weights, modifier, palette, and swapped roles
+    win.save_preset_by_name("Kayak Custom")
+    assert win.preset_combo.currentText() == "Kayak Custom"
+    saved_colors = win.results_panel.current_colors
+
+    # Auto Roles restores algorithmic assignment
+    win.results_panel.auto_roles_button.click()
+    qapp.processEvents()
+    auto_roles = [c.role_combo.currentText() for c in win.results_panel.cards]
+    assert auto_roles == assign_theme_roles(win.results_panel.current_colors).role_by_index
+
+    # Apply preset on a fresh MainWindow with no image loaded -> renders saved colors & roles
+    win2 = MainWindow(preset_dir=tmp_path)
+    assert win2.preset_combo.currentText() == "Kayak Custom"
+    assert win2.apply_preset_by_name("Kayak Custom")
+    qapp.processEvents()
+    assert win2.results_panel.current_colors == saved_colors
+    assert win2.results_panel.cards[0].role_combo.currentText() == role1_before
+    assert win2.results_panel.cards[1].role_combo.currentText() == role0_before
+
+    # Delete preset removes it from combo and store
+    assert win2.delete_selected_preset()
+    assert not win2.apply_preset_button.isEnabled()
+
+    win.close()
+    win2.close()
+    qapp.processEvents()

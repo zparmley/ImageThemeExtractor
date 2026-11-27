@@ -12,15 +12,16 @@ interpret this file.
 
 - [README.md](README.md) — Setup, usage, and test commands.
 - [docs/spec-v0.0.1.md](docs/spec-v0.0.1.md) — V 0.0.1 architecture, extraction model, OKLCH modifiers, role mapping, and export formats.
+- [docs/spec-v0.0.2.md](docs/spec-v0.0.2.md) — V 0.0.2 swatch locking, manual role swapping, and JSON preset persistence.
 
 ### Active Open Questions
 
-None open from V 0.0.1.
+None open from V 0.0.2.
 
 ### Next Steps
 
-- Run interactive manual QA on `uv run imagethemeextractor` with diverse photographs across all ternary corners and modifier ranges.
-- Evaluate V 0.0.2 enhancements: click-to-lock individual swatches during re-extraction, manual role swapping in `Example Scene`, and optional preset saving.
+- Run interactive manual QA on `uv run imagethemeextractor` with `test_photos/` to verify swatch locking, role swapping, and preset save/apply/delete flows.
+- Evaluate V 0.0.3 enhancements: eyedropper color picking on `Image View`, drag-and-drop swatch reordering, or additional export formats (Tailwind/SCSS).
 
 ## 2026-11-25.0 Initial session
 
@@ -140,3 +141,49 @@ Locked V 0.0.1 specifications with the user and implemented the full `ImageTheme
 - `src/imagethemeextractor/__init__.py`, `__main__.py` — Wired `QApplication` Fusion theme, stylesheet, and CLI entry point.
 - `tests/` — Added 7 test modules (`test_color_space.py`, `test_modifiers.py`, `test_extractor.py`, `test_reference_benchmark.py`, `test_exporters.py`, `test_theme_roles.py`, `test_ui_smoke.py`).
 - `docs/spec-v0.0.1.md`, `README.md` — Documented V 0.0.1 architecture, specs, setup, and test usage.
+
+## 2026-11-27.0 Commit V 0.0.1 baseline and implement V 0.0.2 locking, role swapping, and presets
+
+Author: antigravity/gemini-4
+Areas: git, core, ui, tests, docs
+
+### Summary
+
+Ignored local manual test photos (`test_photos/`), committed the verified V 0.0.1 baseline, and implemented V 0.0.2 features: click-to-lock swatches across re-extractions, manual 1-to-1 semantic role swapping with live `Example Scene` updates, and local JSON preset persistence. Verified the full codebase with 35 passing automated tests and an offscreen UI render check.
+
+### Outcomes
+
+- Added `test_photos/` to `.gitignore` and committed the V 0.0.1 baseline (`bfbc12b`).
+- Extended `extract_palette` (`src/imagethemeextractor/core/extractor.py`) to pin locked swatches at their exact indices while seeding OKLab distance/lightness selection and Gradient anchoring for unlocked slots.
+- Added `ROLE_ORDER`, `active_roles_for_count`, `build_theme_assignment`, and `swap_theme_role` (`src/imagethemeextractor/core/theme_roles.py`) plus per-card role dropdowns, lock buttons, and **Auto Roles** reset in `ResultsPanelWidget`.
+- Implemented `ThemePreset` and `PresetStore` (`src/imagethemeextractor/core/presets.py`) wired to a Preset bar (**Apply**, **Save**, **Delete**) in `MainWindow`.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (35 passed, 0 failed); offscreen screenshot (`ui_preview_v002.png`) confirmed clean layout with locked card, swapped roles, and preset bar.
+
+### Decisions
+
+- **D-008**: Add `test_photos/` to `.gitignore` — Keeps 20.5 MB of personal manual QA JPGs local instead of committing binary assets to git. (Rejected: committing `test_photos/`)
+- **D-009**: Pin locked swatches by raw RGB index while seeding the extractor's OKLab reference set (`ref_lab`, `ref_L`) — Prevents unlocked picks from colliding with locked colors and lets Gradient mode extend a locked swatch's hue family. (Rejected: post-hoc replacement of extracted slots)
+- **D-010**: Implement manual role reassignment as a deterministic 1-to-1 swap (`swap_theme_role`) — Guarantees every active semantic role remains uniquely assigned across 2–8 swatches without leaving orphan roles. (Rejected: allowing duplicate role assignments)
+- **D-011**: Store presets as individual UTF-8 JSON files in `~/.imagethemeextractor/presets/` via `PresetStore` (with injectable `preset_dir`) — Human-readable, resilient to individual corrupt files, and cleanly isolated from user home state during tests. (Rejected: single monolithic JSON file or SQLite DB)
+
+### Findings
+
+- `DistributionWeights.normalized()` previously divided `(0.2, 0.7, 0.1)` by IEEE-754 sum `1.0000000000000002`, causing `ThemePreset` round-trip equality drift; guarding `abs(total - 1.0) <= 1e-12` preserves exact weights (`src/imagethemeextractor/core/models.py`).
+- Calling `qapp.processEvents()` after closing windows in `tests/test_ui_smoke.py` flushes deferred `deleteLater()` card cleanups cleanly under `QT_QPA_PLATFORM=offscreen` on macOS.
+
+### Next Steps
+
+- Run interactive manual QA on `uv run imagethemeextractor` against `test_photos/` to verify locking, role swapping, and preset flows.
+- Evaluate V 0.0.3 enhancements (eyedropper picking on `Image View`, swatch drag reordering, or additional export formats).
+
+### Changelog
+
+- `.gitignore` — Added `test_photos/`.
+- `src/imagethemeextractor/core/models.py` — Preserved unit-sum float weights in `DistributionWeights.normalized()`.
+- `src/imagethemeextractor/core/extractor.py` — Added `locked_colors` support to `extract_palette`.
+- `src/imagethemeextractor/core/theme_roles.py` — Added `ROLE_ORDER`, `active_roles_for_count`, `build_theme_assignment`, and `swap_theme_role`.
+- `src/imagethemeextractor/core/presets.py`, `__init__.py` — Added `ThemePreset`, `PresetStore`, and `DEFAULT_PRESETS_DIR`.
+- `src/imagethemeextractor/ui/widgets/results_panel.py` — Added `role_combo`, `lock_button`, and `auto_roles_button`.
+- `src/imagethemeextractor/ui/main_window.py` — Added Preset bar and wired lock/swap/preset handlers.
+- `tests/test_presets.py`, `test_extractor.py`, `test_theme_roles.py`, `test_ui_smoke.py` — Added V 0.0.2 unit and UI smoke tests.
+- `docs/spec-v0.0.2.md`, `README.md` — Documented V 0.0.2 features and architecture.

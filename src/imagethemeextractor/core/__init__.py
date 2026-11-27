@@ -23,18 +23,31 @@ from imagethemeextractor.core.models import (
     ThemeAssignment,
 )
 from imagethemeextractor.core.modifiers import apply_modifiers
-from imagethemeextractor.core.theme_roles import assign_theme_roles
+from imagethemeextractor.core.presets import DEFAULT_PRESETS_DIR, PresetStore, ThemePreset
+from imagethemeextractor.core.theme_roles import (
+    ROLE_ORDER,
+    active_roles_for_count,
+    assign_theme_roles,
+    build_theme_assignment,
+    swap_theme_role,
+)
 
 __all__ = [
+    "DEFAULT_PRESETS_DIR",
     "DistributionWeights",
     "ExportFormat",
     "ExtractionConfig",
     "ModifierConfig",
     "PaletteResult",
+    "PresetStore",
     "RGB",
+    "ROLE_ORDER",
     "ThemeAssignment",
+    "ThemePreset",
+    "active_roles_for_count",
     "apply_modifiers",
     "assign_theme_roles",
+    "build_theme_assignment",
     "contrasting_bw",
     "export_palette",
     "extract_palette",
@@ -47,5 +60,6 @@ __all__ = [
     "relative_luminance",
     "rgb_to_hex",
     "srgb_to_oklab",
+    "swap_theme_role",
     "wcag_contrast_ratio",
 ]

@@ -131,8 +131,24 @@ def _pad_palette_colors(colors: list[RGB], prominences: list[float], target_coun
     return padded_colors, padded_prom
 
 
-def extract_palette(source: Path | str | Image.Image, config: ExtractionConfig) -> PaletteResult:
+def extract_palette(
+    source: Path | str | Image.Image,
+    config: ExtractionConfig,
+    locked_colors: dict[int, RGB] | None = None,
+) -> PaletteResult:
     """Extract a calibrated color theme using Dominant / Disparate / Gradient weights."""
+    valid_locked: dict[int, RGB] = {
+        idx: (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+        for idx, rgb in (locked_colors or {}).items()
+        if 0 <= idx < config.num_colors
+    }
+    if len(valid_locked) == config.num_colors:
+        return PaletteResult(
+            raw_colors=[valid_locked[i] for i in range(config.num_colors)],
+            prominences=[0.0] * config.num_colors,
+            config=config,
+        )
+
     pixels_rgb = load_image_pixels(source)
     pixels_lab = srgb_to_oklab(pixels_rgb)
 
@@ -160,7 +176,8 @@ def extract_palette(source: Path | str | Image.Image, config: ExtractionConfig) 
     cand_H = cand_lch[:, 2]
 
     n_cand = len(cand_rgbs)
-    if n_cand < config.num_colors:
+    need_count = config.num_colors - len(valid_locked)
+    if not valid_locked and n_cand < config.num_colors:
         order = np.argsort(-cand_weights)
         ordered_rgbs = [cand_rgbs[i] for i in order]
         ordered_prom = [float(cand_weights[i]) for i in order]
@@ -176,40 +193,51 @@ def extract_palette(source: Path | str | Image.Image, config: ExtractionConfig) 
     norm_chroma = cand_C / max(max_c, 0.08)
     norm_chroma = np.clip(norm_chroma, 0.0, 1.0)
 
-    # Pairwise OKLab distance matrix
-    diff = cand_lab[:, None, :] - cand_lab[None, :, :]
-    dist_mat = np.linalg.norm(diff, axis=2)
-
     # Filter tiny noise clusters when selecting anchor if substantial clusters exist
     non_noise = cand_weights >= 0.002
     if not np.any(non_noise):
         non_noise = np.ones(n_cand, dtype=bool)
 
-    # Hue-family total weight helps Gradient mode anchor on the richest tonal family
-    hue_pairwise = 0.5 * (1.0 + np.cos(cand_H[:, None] - cand_H[None, :]))
-    hue_family_weights = np.where(
-        cand_C[:, None] < 0.03,
-        np.where(cand_C[None, :] < 0.04, cand_weights[None, :], 0.0),
-        np.where(hue_pairwise >= 0.80, cand_weights[None, :], 0.0),
-    ).sum(axis=1)
-    max_hfw = float(np.max(hue_family_weights)) if float(np.max(hue_family_weights)) > 1e-12 else 1.0
-    norm_hue_family = hue_family_weights / max_hfw
-
-    anchor_scores = (
-        w_dom * norm_freq
-        + w_disp * (0.45 * norm_freq + 0.55 * norm_chroma)
-        + w_grad * (0.45 * norm_freq + 0.55 * norm_hue_family)
-    )
-    anchor_scores = np.where(non_noise, anchor_scores, anchor_scores - 10.0)
-    anchor_idx = int(np.argmax(anchor_scores))
-
-    selected: list[int] = [anchor_idx]
+    selected: list[int] = []
     selected_mask = np.zeros(n_cand, dtype=bool)
-    selected_mask[anchor_idx] = True
+
+    if valid_locked:
+        locked_keys = sorted(valid_locked.keys())
+        locked_rgbs = [valid_locked[k] for k in locked_keys]
+        ref_lab = srgb_to_oklab(np.array(locked_rgbs, dtype=np.uint8))
+        locked_lch = oklab_to_oklch(ref_lab)
+        ref_L = locked_lch[:, 0].copy()
+        anchor_L = float(locked_lch[0, 0])
+        anchor_C = float(locked_lch[0, 1])
+        anchor_H = float(locked_lch[0, 2])
+    else:
+        # Hue-family total weight helps Gradient mode anchor on the richest tonal family
+        hue_pairwise = 0.5 * (1.0 + np.cos(cand_H[:, None] - cand_H[None, :]))
+        hue_family_weights = np.where(
+            cand_C[:, None] < 0.03,
+            np.where(cand_C[None, :] < 0.04, cand_weights[None, :], 0.0),
+            np.where(hue_pairwise >= 0.80, cand_weights[None, :], 0.0),
+        ).sum(axis=1)
+        max_hfw = float(np.max(hue_family_weights)) if float(np.max(hue_family_weights)) > 1e-12 else 1.0
+        norm_hue_family = hue_family_weights / max_hfw
+
+        anchor_scores = (
+            w_dom * norm_freq
+            + w_disp * (0.45 * norm_freq + 0.55 * norm_chroma)
+            + w_grad * (0.45 * norm_freq + 0.55 * norm_hue_family)
+        )
+        anchor_scores = np.where(non_noise, anchor_scores, anchor_scores - 10.0)
+        anchor_idx = int(np.argmax(anchor_scores))
+
+        selected.append(anchor_idx)
+        selected_mask[anchor_idx] = True
+        ref_lab = cand_lab[anchor_idx : anchor_idx + 1].copy()
+        ref_L = np.array([float(cand_L[anchor_idx])], dtype=np.float64)
+        anchor_L = float(cand_L[anchor_idx])
+        anchor_C = float(cand_C[anchor_idx])
+        anchor_H = float(cand_H[anchor_idx])
 
     # Gradient reference bounds around the anchor hue neighborhood
-    anchor_C = float(cand_C[anchor_idx])
-    anchor_H = float(cand_H[anchor_idx])
     hue_sim_all = 0.5 * (1.0 + np.cos(cand_H - anchor_H))
     if anchor_C < 0.03:
         # Achromatic anchor -> reward low-chroma neutral tonal ramp
@@ -224,14 +252,19 @@ def extract_palette(source: Path | str | Image.Image, config: ExtractionConfig) 
         L_min = float(np.min(cand_L))
         L_max = float(np.max(cand_L))
     if L_max - L_min < 0.15:
-        L_min = max(0.05, float(cand_L[anchor_idx]) - 0.25)
-        L_max = min(0.95, float(cand_L[anchor_idx]) + 0.25)
+        L_min = max(0.05, anchor_L - 0.25)
+        L_max = min(0.95, anchor_L + 0.25)
     target_L_slots = np.linspace(L_min, L_max, config.num_colors)
 
-    for _ in range(1, config.num_colors):
+    steps_needed = need_count if valid_locked else (config.num_colors - 1)
+    for _ in range(steps_needed):
         remaining = np.where(~selected_mask)[0]
-        min_dists = np.min(dist_mat[remaining][:, selected], axis=1)
-        min_dL = np.min(np.abs(cand_L[remaining, None] - cand_L[selected][None, :]), axis=1)
+        if len(remaining) == 0:
+            break
+
+        dist_to_ref = np.linalg.norm(cand_lab[remaining, None, :] - ref_lab[None, :, :], axis=2)
+        min_dists = np.min(dist_to_ref, axis=1)
+        min_dL = np.min(np.abs(cand_L[remaining, None] - ref_L[None, :]), axis=1)
 
         max_min_d = float(np.max(min_dists))
         norm_min_d = min_dists / max(max_min_d, 1e-6)
@@ -251,13 +284,11 @@ def extract_palette(source: Path | str | Image.Image, config: ExtractionConfig) 
         ) * speckle_penalty
 
         # Gradient score: hue cohesion around anchor + filling uncovered lightness steps
-        sel_L = cand_L[selected]
         span = max(0.15, L_max - L_min)
         cover_tol = max(0.04, 0.45 * span / max(1, config.num_colors - 1))
-        slot_gaps = np.min(np.abs(target_L_slots[:, None] - sel_L[None, :]), axis=1)
+        slot_gaps = np.min(np.abs(target_L_slots[:, None] - ref_L[None, :]), axis=1)
         uncovered_slots = target_L_slots[slot_gaps >= cover_tol]
         if len(uncovered_slots) == 0:
-            # Pick the slot farthest from all already-selected lightness values
             uncovered_slots = np.array([target_L_slots[int(np.argmax(slot_gaps))]])
         dist_to_slot = np.min(np.abs(cand_L[remaining, None] - uncovered_slots[None, :]), axis=1)
         lightness_step_score = np.exp(-((dist_to_slot / (0.35 * span)) ** 2))
@@ -265,20 +296,46 @@ def extract_palette(source: Path | str | Image.Image, config: ExtractionConfig) 
         score_grad = (0.70 * hue_sim_sharp[remaining] + 0.30 * lightness_step_score) * distinct_factor
 
         total_score = w_dom * score_dom + w_disp * score_disp + w_grad * score_grad
-        # Strongly discourage near-identical swatches unless forced
         total_score = np.where(min_dists < 0.015, total_score - 1e6, total_score)
 
         best_local = int(np.argmax(total_score))
         best_idx = int(remaining[best_local])
         selected.append(best_idx)
         selected_mask[best_idx] = True
+        ref_lab = np.vstack([ref_lab, cand_lab[best_idx : best_idx + 1]])
+        ref_L = np.append(ref_L, cand_L[best_idx])
 
-    # Sort extracted palette consistently
+    # Sort newly selected candidates consistently
     if w_grad >= w_dom and w_grad >= w_disp:
         selected.sort(key=lambda idx: float(cand_L[idx]))
     else:
         selected.sort(key=lambda idx: -float(cand_weights[idx]))
 
-    final_colors = [cand_rgbs[idx] for idx in selected]
-    final_prominences = [float(cand_weights[idx]) for idx in selected]
+    chosen_rgbs = [cand_rgbs[idx] for idx in selected]
+    chosen_prom = [float(cand_weights[idx]) for idx in selected]
+
+    if not valid_locked:
+        return PaletteResult(raw_colors=chosen_rgbs, prominences=chosen_prom, config=config)
+
+    if len(chosen_rgbs) < need_count:
+        seed_rgbs = chosen_rgbs if chosen_rgbs else [valid_locked[min(valid_locked.keys())]]
+        seed_prom = chosen_prom if chosen_prom else [0.0]
+        padded_rgbs, padded_prom = _pad_palette_colors(seed_rgbs, seed_prom, need_count + (0 if chosen_rgbs else 1))
+        if not chosen_rgbs:
+            padded_rgbs = padded_rgbs[1:]
+            padded_prom = padded_prom[1:]
+        chosen_rgbs, chosen_prom = padded_rgbs[:need_count], padded_prom[:need_count]
+
+    final_colors: list[RGB] = []
+    final_prominences: list[float] = []
+    open_iter = iter(zip(chosen_rgbs, chosen_prom))
+    for slot in range(config.num_colors):
+        if slot in valid_locked:
+            final_colors.append(valid_locked[slot])
+            final_prominences.append(0.0)
+        else:
+            rgb_val, prom_val = next(open_iter)
+            final_colors.append(rgb_val)
+            final_prominences.append(prom_val)
+
     return PaletteResult(raw_colors=final_colors, prominences=final_prominences, config=config)

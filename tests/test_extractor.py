@@ -130,3 +130,38 @@ def test_real_mockup_image_across_corners_and_center() -> None:
         res = extract_palette(MOCKUP_IMAGE, ExtractionConfig(num_colors=4, weights=weights))
         assert len(res.raw_colors) == 4
         assert _min_pairwise_oklab_dist(res.raw_colors) > 0.04
+
+
+def test_locked_colors_stay_pinned_across_reextraction() -> None:
+    img = _make_4_region_image()
+    pinned = {0: (12, 34, 56), 2: (240, 180, 20)}
+    for weights in (
+        DistributionWeights(1.0, 0.0, 0.0),
+        DistributionWeights(0.0, 1.0, 0.0),
+        DistributionWeights(0.0, 0.0, 1.0),
+    ):
+        res = extract_palette(
+            img,
+            ExtractionConfig(num_colors=4, weights=weights),
+            locked_colors=pinned,
+        )
+        assert len(res.raw_colors) == 4
+        assert res.raw_colors[0] == (12, 34, 56)
+        assert res.raw_colors[2] == (240, 180, 20)
+        assert len(set(res.raw_colors)) == 4
+
+
+def test_all_locked_and_out_of_range_locks() -> None:
+    img = _make_4_region_image()
+    all_locked = {0: (10, 20, 30), 1: (40, 50, 60), 2: (70, 80, 90)}
+    res_all = extract_palette(img, ExtractionConfig(num_colors=3), locked_colors=all_locked)
+    assert res_all.raw_colors == [(10, 20, 30), (40, 50, 60), (70, 80, 90)]
+
+    # Out-of-range lock index 7 is ignored cleanly for num_colors=4
+    res_oof = extract_palette(
+        img,
+        ExtractionConfig(num_colors=4),
+        locked_colors={1: (255, 0, 128), 7: (1, 2, 3)},
+    )
+    assert len(res_oof.raw_colors) == 4
+    assert res_oof.raw_colors[1] == (255, 0, 128)

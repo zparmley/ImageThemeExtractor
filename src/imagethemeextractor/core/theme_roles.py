@@ -14,6 +14,78 @@ from imagethemeextractor.core.color_space import (
 )
 from imagethemeextractor.core.models import RGB, ThemeAssignment
 
+ROLE_ORDER: tuple[str, ...] = (
+    "Background",
+    "Text",
+    "Accent",
+    "Surface",
+    "Accent 2",
+    "Muted",
+    "Border",
+    "Highlight",
+)
+
+
+def active_roles_for_count(count: int) -> tuple[str, ...]:
+    """Return the active semantic roles for a palette size of 2..8."""
+    if not (2 <= count <= 8):
+        raise ValueError(f"Expected between 2 and 8 colors, got {count}")
+    return ROLE_ORDER[:count]
+
+
+def build_theme_assignment(colors: Sequence[RGB], role_by_index: Sequence[str]) -> ThemeAssignment:
+    """Build a ThemeAssignment from an explicit 1-to-1 role list."""
+    n = len(colors)
+    expected_roles = active_roles_for_count(n)
+    if len(role_by_index) != n or set(role_by_index) != set(expected_roles):
+        raise ValueError(
+            f"role_by_index must be a permutation of {expected_roles}, got {list(role_by_index)}"
+        )
+
+    roles_list = list(role_by_index)
+    index_by_role = {role: idx for idx, role in enumerate(roles_list)}
+
+    def _color_for(role: str) -> RGB | None:
+        idx = index_by_role.get(role)
+        return colors[idx] if idx is not None else None
+
+    return ThemeAssignment(
+        background=colors[index_by_role["Background"]],
+        text=colors[index_by_role["Text"]],
+        accent=_color_for("Accent"),
+        surface=_color_for("Surface"),
+        accent_secondary=_color_for("Accent 2"),
+        muted_text=_color_for("Muted"),
+        border=_color_for("Border"),
+        highlight=_color_for("Highlight"),
+        index_by_role=index_by_role,
+        role_by_index=roles_list,
+    )
+
+
+def swap_theme_role(
+    assignment: ThemeAssignment,
+    colors: Sequence[RGB],
+    index: int,
+    new_role: str,
+) -> ThemeAssignment:
+    """Reassign slot `index` to `new_role` by swapping with the current holder."""
+    n = len(colors)
+    if not (0 <= index < n):
+        raise IndexError(f"Swatch index {index} out of range for {n} colors")
+    if new_role not in assignment.index_by_role:
+        raise ValueError(f"Role {new_role!r} is not active for {n} colors")
+
+    current_role = assignment.role_by_index[index]
+    if current_role == new_role:
+        return assignment
+
+    updated = list(assignment.role_by_index)
+    other_index = assignment.index_by_role[new_role]
+    updated[index] = new_role
+    updated[other_index] = current_role
+    return build_theme_assignment(colors, updated)
+
 
 def assign_theme_roles(colors: Sequence[RGB]) -> ThemeAssignment:
     """Assign semantic UI roles deterministically for 2..8 colors."""
