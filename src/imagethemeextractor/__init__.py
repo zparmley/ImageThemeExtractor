@@ -62,7 +62,7 @@ QPushButton#primaryButton:disabled {
     border-color: #A5BCE8;
     color: #F4F7FC;
 }
-QComboBox, QSpinBox {
+QComboBox, QSpinBox, QLineEdit {
     background-color: #FFFFFF;
     border: 1px solid #C6CDD8;
     border-radius: 4px;

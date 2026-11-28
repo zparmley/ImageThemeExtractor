@@ -12,7 +12,12 @@ from imagethemeextractor.core.color_space import (
     srgb_to_oklab,
     wcag_contrast_ratio,
 )
-from imagethemeextractor.core.exporters import ExportFormat, export_palette
+from imagethemeextractor.core.exporters import (
+    ExportFormat,
+    export_palette,
+    role_to_css_var,
+    role_to_key,
+)
 from imagethemeextractor.core.extractor import extract_palette, load_image_pixels
 from imagethemeextractor.core.models import (
     RGB,
@@ -59,6 +64,8 @@ __all__ = [
     "oklch_to_srgb_gamut_mapped",
     "relative_luminance",
     "rgb_to_hex",
+    "role_to_css_var",
+    "role_to_key",
     "srgb_to_oklab",
     "swap_theme_role",
     "wcag_contrast_ratio",

@@ -122,6 +122,9 @@ class ExampleSceneWidget(QWidget):
     def active_color_count(self) -> int:
         return len(self._colors)
 
+    def set_title(self, title: str) -> None:
+        self._headline.setText(title.strip() or "Mountain Lake Expedition")
+
     def clear(self) -> None:
         self._colors = []
         self._assignment = None

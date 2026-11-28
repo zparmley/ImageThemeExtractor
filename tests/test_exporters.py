@@ -1,38 +1,94 @@
-"""Unit tests for clipboard palette exporters."""
+"""Unit tests for theme-named, role-keyed clipboard palette exporters."""
 
 import ast
 import json
 import re
 
-from imagethemeextractor.core.exporters import ExportFormat, export_palette
+import pytest
 
-SAMPLE = [(18, 52, 86), (255, 183, 3), (241, 250, 238)]
+from imagethemeextractor.core.exporters import (
+    ExportFormat,
+    export_palette,
+    role_to_css_var,
+    role_to_key,
+)
+
+SAMPLE = [(18, 52, 86), (255, 183, 3), (241, 250, 238), (22, 30, 42), (90, 140, 200)]
+ROLES_SHUFFLED = ["Accent", "Text", "Background", "Surface", "Accent 2"]
 
 
-def test_export_json_rgb() -> None:
-    out = export_palette(SAMPLE, ExportFormat.JSON_RGB)
+def test_role_key_normalization() -> None:
+    assert role_to_key("Background") == "background"
+    assert role_to_key("Accent 2") == "accent_2"
+    assert role_to_css_var("Background") == "--color-background"
+    assert role_to_css_var("Accent 2") == "--color-accent-2"
+
+
+def test_export_json_rgb_named_and_canonical_order() -> None:
+    out = export_palette(SAMPLE, ExportFormat.JSON_RGB, roles=ROLES_SHUFFLED, theme_name="Alpine Lake")
     parsed = json.loads(out)
-    assert parsed == [[18, 52, 86], [255, 183, 3], [241, 250, 238]]
+    assert list(parsed.keys()) == ["Alpine Lake"]
+    inner = parsed["Alpine Lake"]
+    assert list(inner.keys()) == ["background", "text", "accent", "surface", "accent_2"]
+    assert inner == {
+        "background": [241, 250, 238],
+        "text": [255, 183, 3],
+        "accent": [18, 52, 86],
+        "surface": [22, 30, 42],
+        "accent_2": [90, 140, 200],
+    }
 
 
-def test_export_json_hex() -> None:
-    out = export_palette(SAMPLE, ExportFormat.JSON_HEX)
+def test_export_json_hex_named() -> None:
+    out = export_palette(SAMPLE, ExportFormat.JSON_HEX, roles=ROLES_SHUFFLED, theme_name="Alpine Lake")
     parsed = json.loads(out)
-    assert len(parsed) == 3
-    for item in parsed:
-        assert re.fullmatch(r"#[0-9A-F]{6}", item)
-    assert parsed == ["#123456", "#FFB703", "#F1FAEE"]
+    assert list(parsed.keys()) == ["Alpine Lake"]
+    inner = parsed["Alpine Lake"]
+    assert list(inner.keys()) == ["background", "text", "accent", "surface", "accent_2"]
+    for val in inner.values():
+        assert re.fullmatch(r"#[0-9A-F]{6}", val)
+    assert inner["accent"] == "#123456"
+    assert inner["accent_2"] == "#5A8CC8"
 
 
-def test_export_python_rgb() -> None:
-    out = export_palette(SAMPLE, ExportFormat.PYTHON_RGB)
+def test_export_python_rgb_named() -> None:
+    out = export_palette(SAMPLE, ExportFormat.PYTHON_RGB, roles=ROLES_SHUFFLED, theme_name="Alpine Lake")
     parsed = ast.literal_eval(out)
-    assert parsed == SAMPLE
+    assert isinstance(parsed, dict)
+    assert list(parsed.keys()) == ["Alpine Lake"]
+    inner = parsed["Alpine Lake"]
+    assert list(inner.keys()) == ["background", "text", "accent", "surface", "accent_2"]
+    assert inner["background"] == (241, 250, 238)
+    assert inner["accent"] == (18, 52, 86)
 
 
-def test_export_css_vars() -> None:
-    out = export_palette(SAMPLE, ExportFormat.CSS_VARS)
-    assert out.startswith(":root {")
-    assert "--color-1: #123456;" in out
-    assert "--color-2: #FFB703;" in out
-    assert "--color-3: #F1FAEE;" in out
+def test_export_css_vars_named() -> None:
+    out = export_palette(SAMPLE, ExportFormat.CSS_VARS, roles=ROLES_SHUFFLED, theme_name="Alpine Lake")
+    assert out.startswith("/* Alpine Lake */\n:root {")
+    assert "--color-background: #F1FAEE;" in out
+    assert "--color-text: #FFB703;" in out
+    assert "--color-accent: #123456;" in out
+    assert "--color-surface: #161E2A;" in out
+    assert "--color-accent-2: #5A8CC8;" in out
+
+
+def test_export_default_theme_name_positional_fallback_and_validation() -> None:
+    three = SAMPLE[:3]
+    out_json = json.loads(export_palette(three, ExportFormat.JSON_RGB, theme_name="   "))
+    assert out_json == {
+        "theme": {
+            "color_1": [18, 52, 86],
+            "color_2": [255, 183, 3],
+            "color_3": [241, 250, 238],
+        }
+    }
+    out_css = export_palette(three, ExportFormat.CSS_VARS)
+    assert out_css.startswith("/* theme */\n:root {")
+    assert "--color-1: #123456;" in out_css
+    assert "--color-2: #FFB703;" in out_css
+    assert "--color-3: #F1FAEE;" in out_css
+
+    assert ast.literal_eval(export_palette([], ExportFormat.PYTHON_RGB, theme_name="Empty")) == {"Empty": {}}
+
+    with pytest.raises(ValueError):
+        export_palette(three, ExportFormat.JSON_HEX, roles=["Background", "Text"])

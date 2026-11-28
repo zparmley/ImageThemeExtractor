@@ -187,3 +187,58 @@ Ignored local manual test photos (`test_photos/`), committed the verified V 0.0.
 - `src/imagethemeextractor/ui/main_window.py` — Added Preset bar and wired lock/swap/preset handlers.
 - `tests/test_presets.py`, `test_extractor.py`, `test_theme_roles.py`, `test_ui_smoke.py` — Added V 0.0.2 unit and UI smoke tests.
 - `docs/spec-v0.0.2.md`, `README.md` — Documented V 0.0.2 features and architecture.
+
+## 2026-11-27.1 Key exported palettes by semantic role names
+
+Author: antigravity/gemini-4
+Areas: core, ui, tests, docs
+
+### Summary
+
+Updated `export_palette` and `ResultsPanelWidget` so all clipboard export formats emit semantic role keys (`background`, `text`, `accent`, `surface`, `accent_2`, `muted`, `border`, `highlight`) instead of positional lists. Exported structures follow canonical `ROLE_ORDER` and reflect manual role swaps immediately.
+
+### Outcomes
+
+- Added `role_to_key` and `role_to_css_var` helpers and updated `export_palette(colors, fmt, roles=...)` in `src/imagethemeextractor/core/exporters.py` to output role-keyed JSON objects, Python dicts, and `--color-<role>` CSS custom properties.
+- Wired active roles (`ResultsPanelWidget.current_roles`) from `ThemeAssignment.role_by_index` into `export_to_clipboard()`.
+- Updated unit and UI smoke tests in `tests/test_exporters.py` and `tests/test_ui_smoke.py` to verify canonical key ordering, positional fallback when `roles=None`, and reflection of swapped roles in clipboard exports.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (37 passed, 0 failed).
+
+### Decisions
+
+- **D-012**: Key all palette exports (`JSON (RGB)`, `JSON (Hex)`, `Python (RGB)`, `CSS Variables`) by normalized semantic role names ordered by `ROLE_ORDER`, falling back to `color_1..color_N` when `roles=None` — Gives downstream apps and CSS themes stable named tokens while reflecting manual role swaps. (Rejected: exporting positional arrays without role names, adding separate "Keyed" export format variants; Supersedes D-006)
+
+### Changelog
+
+- `src/imagethemeextractor/core/exporters.py`, `__init__.py` — Added `role_to_key`, `role_to_css_var`, and role-keyed `export_palette`.
+- `src/imagethemeextractor/ui/widgets/results_panel.py` — Tracked `current_roles` and passed active roles to `export_palette`.
+- `tests/test_exporters.py`, `tests/test_ui_smoke.py` — Updated and expanded exporter and clipboard tests for role-keyed outputs.
+- `docs/spec-v0.0.2.md`, `README.md` — Documented role-keyed export formats.
+
+## 2026-11-27.2 Add editable theme name to exported palettes
+
+Author: antigravity/gemini-4
+Areas: core, ui, tests, docs
+
+### Summary
+
+Added an editable `Theme Name` field in `ResultsPanelWidget` that auto-fills from the loaded image filename stem and updates `Example Scene`'s headline live. Updated `export_palette` so JSON, Python, and CSS exports carry the theme name (`{"<theme_name>": {"background": ..., "text": ...}}`).
+
+### Outcomes
+
+- Added `theme_name` parameter (defaulting to `"theme"` when blank) to `export_palette` in `src/imagethemeextractor/core/exporters.py`, wrapping JSON and Python dict exports under `{theme_name: {...}}` and adding a `/* <theme_name> */` header to CSS exports.
+- Added `theme_name_edit` (`QLineEdit`) in `ResultsPanelWidget`, wired `load_image`, `reset_settings`, and `apply_preset_by_name` in `MainWindow` to populate it, and connected live edits to `ExampleSceneWidget.set_title`.
+- Updated `tests/test_exporters.py` and `tests/test_ui_smoke.py` to test auto-filling from `VeryRoughMockup.png`, live editing, preset loading, and all four named export formats.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (37 passed, 0 failed); offscreen UI render (`ui_preview_v002_named.png`) confirmed clean layout.
+
+### Decisions
+
+- **D-013**: Wrap exported JSON and Python theme dictionaries under `{theme_name: role_dict}` and emit `/* theme_name */` for CSS custom properties, auto-seeding `theme_name` from the loaded image's filename stem (`Path.stem`) — Satisfies downstream consumers expecting named theme objects while keeping CSS valid. (Rejected: adding a `"name"` sibling key inside the role dictionary; Supersedes D-012)
+
+### Changelog
+
+- `src/imagethemeextractor/core/exporters.py` — Added `theme_name` wrapper to `export_palette`.
+- `src/imagethemeextractor/__init__.py` — Styled `QLineEdit` consistently with `QComboBox` and `QSpinBox`.
+- `src/imagethemeextractor/ui/widgets/results_panel.py`, `example_scene.py`, `ui/main_window.py` — Added editable `Theme Name` field, auto-fill from image stem/preset, and live `Example Scene` title sync.
+- `tests/test_exporters.py`, `tests/test_ui_smoke.py` — Verified named exports and UI wiring.
+- `docs/spec-v0.0.2.md`, `README.md` — Documented named, role-keyed export structure.

@@ -33,3 +33,13 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
 - The **Preset** bar in `Extract Settings` supports **Apply**, **Save**, and **Delete**:
   - **Apply** with an image loaded restores extraction settings and modifiers and re-extracts from the active photograph (preserving saved role ordering if counts match).
   - **Apply** with no image loaded restores saved `colors`, `modifiers`, and `role_by_index` directly into `Example Scene` and `Extract Results`.
+
+## 4. Named, Role-Keyed Palette Exports
+
+- `ResultsPanelWidget` includes an editable **Theme Name** input (`theme_name_edit`) auto-filled from the loaded image's filename stem (`Path.stem`) or saved preset name, updating the `Example Scene` headline live.
+- `export_palette(colors, fmt, roles=..., theme_name=...)` in `core/exporters.py` wraps exported palettes under `theme_name` (defaulting to `"theme"` when blank) and keys inner entries by semantic role names in canonical `ROLE_ORDER` (`background`, `text`, `accent`, `surface`, `accent_2`, `muted`, `border`, `highlight`):
+  - **JSON (RGB)**: `{ "<theme_name>": { "background": [R, G, B], ... } }`
+  - **JSON (Hex)**: `{ "<theme_name>": { "background": "#RRGGBB", ... } }`
+  - **Python (RGB)**: `{ "<theme_name>": { "background": (R, G, B), ... } }`
+  - **CSS Variables**: `/* <theme_name> */\n:root { --color-background: #RRGGBB; ... }`
+- When `roles` is omitted (`None`), inner entries fall back to positional keys (`color_1`, `color_2`, ... and `--color-1`, `--color-2`, ...).

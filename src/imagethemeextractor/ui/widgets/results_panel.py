@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -159,15 +160,31 @@ class ResultsPanelWidget(QWidget):
     lockToggled = Signal(int, bool)
     roleChangeRequested = Signal(int, str)
     autoRolesRequested = Signal()
+    themeNameChanged = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._colors: list[RGB] = []
+        self._roles: list[str] = []
         self._cards: list[ColorCardWidget] = []
+        self._export_reset_timer = QTimer(self)
+        self._export_reset_timer.setSingleShot(True)
+        self._export_reset_timer.timeout.connect(lambda: self.export_button.setText("Export"))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
+
+        # Editable theme name row
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
+        name_lbl = QLabel("Theme Name")
+        self.theme_name_edit = QLineEdit()
+        self.theme_name_edit.setPlaceholderText("Theme name...")
+        self.theme_name_edit.textChanged.connect(self.themeNameChanged.emit)
+        name_row.addWidget(name_lbl)
+        name_row.addWidget(self.theme_name_edit, stretch=1)
+        layout.addLayout(name_row)
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
@@ -221,6 +238,17 @@ class ResultsPanelWidget(QWidget):
     def current_colors(self) -> list[RGB]:
         return list(self._colors)
 
+    @property
+    def current_roles(self) -> list[str]:
+        return list(self._roles)
+
+    @property
+    def theme_name(self) -> str:
+        return self.theme_name_edit.text().strip()
+
+    def set_theme_name(self, name: str) -> None:
+        self.theme_name_edit.setText(name)
+
     def selected_format(self) -> ExportFormat:
         fmt = self.export_combo.currentData()
         return fmt if isinstance(fmt, ExportFormat) else ExportFormat.JSON_RGB
@@ -235,6 +263,7 @@ class ResultsPanelWidget(QWidget):
         self._colors = list(colors)
 
         if not self._colors:
+            self._roles = []
             self._empty_label.show()
             self.auto_roles_button.setEnabled(False)
             self.export_combo.setEnabled(False)
@@ -242,7 +271,8 @@ class ResultsPanelWidget(QWidget):
             return
 
         self._empty_label.hide()
-        roles = assignment.role_by_index if assignment is not None else [""] * len(self._colors)
+        roles = list(assignment.role_by_index) if assignment is not None else []
+        self._roles = list(roles)
         available_roles = (
             active_roles_for_count(len(self._colors))
             if assignment is not None and 2 <= len(self._colors) <= 8
@@ -285,11 +315,17 @@ class ResultsPanelWidget(QWidget):
         if not self._colors:
             return ""
         fmt = self.selected_format()
-        text = export_palette(self._colors, fmt)
+        roles = self._roles if len(self._roles) == len(self._colors) else None
+        text = export_palette(
+            self._colors,
+            fmt,
+            roles=roles,
+            theme_name=self.theme_name or None,
+        )
         clipboard = QGuiApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(text)
         self.export_button.setText("Copied!")
-        QTimer.singleShot(1400, lambda: self.export_button.setText("Export"))
+        self._export_reset_timer.start(1400)
         self.paletteExported.emit(text, fmt)
         return text

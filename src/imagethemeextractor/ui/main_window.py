@@ -105,6 +105,7 @@ class MainWindow(QMainWindow):
         self.results_panel.lockToggled.connect(self._on_lock_toggled)
         self.results_panel.roleChangeRequested.connect(self._on_role_change_requested)
         self.results_panel.autoRolesRequested.connect(self._on_auto_roles_requested)
+        self.results_panel.themeNameChanged.connect(self.example_scene.set_title)
         results_layout.addWidget(self.results_panel)
         grid.addWidget(results_box, 1, 1)
 
@@ -290,7 +291,11 @@ class MainWindow(QMainWindow):
         self.preset_combo.blockSignals(False)
 
     def _prompt_save_preset(self) -> None:
-        default_name = self.preset_combo.currentData() or "My Theme Preset"
+        default_name = (
+            self.results_panel.theme_name
+            or self.preset_combo.currentData()
+            or "My Theme Preset"
+        )
         name, ok = QInputDialog.getText(self, "Save Preset", "Preset name:", text=str(default_name))
         if not ok or not name.strip():
             return
@@ -353,6 +358,7 @@ class MainWindow(QMainWindow):
                 prominences=[0.0] * len(preset.colors),
                 config=preset.extraction,
             )
+            self.results_panel.set_theme_name(preset.name)
             self._refresh_modified_palette()
             self.statusBar().showMessage(f"Loaded saved palette from preset '{preset.name}'", 3000)
             return True
@@ -399,6 +405,7 @@ class MainWindow(QMainWindow):
         self.image_view.set_pil_image(img)
         self.example_scene.clear()
         self.results_panel.clear()
+        self.results_panel.set_theme_name(resolved.stem)
         self.extract_button.setEnabled(True)
         self.statusBar().showMessage(f"Loaded {resolved.name} ({img.width}×{img.height}) — click Extract")
         return True
@@ -479,6 +486,8 @@ class MainWindow(QMainWindow):
         self._set_modifier_sliders(ModifierConfig())
         self._locked_raw_colors.clear()
         self._custom_role_by_index = None
+        if self._image_path is not None:
+            self.results_panel.set_theme_name(self._image_path.stem)
         if self._raw_result is not None:
             self._refresh_modified_palette()
         self.statusBar().showMessage("Reset extraction settings, locks, roles, and modifiers to defaults")

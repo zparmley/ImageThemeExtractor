@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from enum import Enum
 from typing import Sequence
 
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.models import RGB
+from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
 
 class ExportFormat(str, Enum):
@@ -19,27 +21,91 @@ class ExportFormat(str, Enum):
     CSS_VARS = "CSS Variables"
 
 
-def export_palette(colors: Sequence[RGB], fmt: ExportFormat) -> str:
-    """Format an extracted color palette according to the chosen ExportFormat."""
+def role_to_key(role: str) -> str:
+    """Normalize a semantic role name into a snake_case dictionary key."""
+    return re.sub(r"[^a-z0-9]+", "_", role.strip().lower()).strip("_")
+
+
+def role_to_css_var(role: str) -> str:
+    """Normalize a semantic role name into a CSS custom property name."""
+    slug = re.sub(r"[^a-z0-9]+", "-", role.strip().lower()).strip("-")
+    return f"--color-{slug}" if slug else ""
+
+
+def _unique_name(base: str, used: set[str], sep: str) -> str:
+    candidate = base
+    suffix = 2
+    while candidate in used:
+        candidate = f"{base}{sep}{suffix}"
+        suffix += 1
+    used.add(candidate)
+    return candidate
+
+
+def _build_export_entries(
+    colors: Sequence[RGB],
+    roles: Sequence[str] | None,
+) -> list[tuple[str, str, RGB]]:
+    if roles is not None and len(roles) != len(colors):
+        raise ValueError(f"roles length ({len(roles)}) must match colors length ({len(colors)})")
+
+    if roles is None:
+        return [
+            (f"color_{idx + 1}", f"--color-{idx + 1}", rgb)
+            for idx, rgb in enumerate(colors)
+        ]
+
+    rank = {name: i for i, name in enumerate(ROLE_ORDER)}
+    ordered = sorted(
+        [(idx, roles[idx], colors[idx]) for idx in range(len(colors))],
+        key=lambda item: (rank.get(item[1], len(ROLE_ORDER)), item[0]),
+    )
+
+    used_keys: set[str] = set()
+    used_vars: set[str] = set()
+    entries: list[tuple[str, str, RGB]] = []
+    for idx, role, rgb in ordered:
+        base_key = role_to_key(role) or f"color_{idx + 1}"
+        base_var = role_to_css_var(role) or f"--color-{idx + 1}"
+        key = _unique_name(base_key, used_keys, "_")
+        css_var = _unique_name(base_var, used_vars, "-")
+        entries.append((key, css_var, rgb))
+    return entries
+
+
+def export_palette(
+    colors: Sequence[RGB],
+    fmt: ExportFormat,
+    roles: Sequence[str] | None = None,
+    theme_name: str | None = None,
+) -> str:
+    """Format an extracted color palette keyed by theme name and semantic role names."""
+    entries = _build_export_entries(colors, roles)
+    resolved_name = (theme_name or "").strip() or "theme"
+
     if fmt is ExportFormat.JSON_RGB:
-        return json.dumps([[int(r), int(g), int(b)] for r, g, b in colors], indent=2)
+        inner = {key: [int(r), int(g), int(b)] for key, _, (r, g, b) in entries}
+        return json.dumps({resolved_name: inner}, indent=2)
 
     if fmt is ExportFormat.JSON_HEX:
-        return json.dumps([rgb_to_hex(c) for c in colors], indent=2)
+        inner = {key: rgb_to_hex(rgb) for key, _, rgb in entries}
+        return json.dumps({resolved_name: inner}, indent=2)
 
     if fmt is ExportFormat.PYTHON_RGB:
-        if not colors:
-            return "[]"
-        lines = ["["]
-        for r, g, b in colors:
-            lines.append(f"    ({int(r)}, {int(g)}, {int(b)}),")
-        lines.append("]")
+        if not entries:
+            return f"{{{json.dumps(resolved_name)}: {{}}}}"
+        lines = ["{", f"    {json.dumps(resolved_name)}: {{"]
+        for key, _, (r, g, b) in entries:
+            lines.append(f"        {json.dumps(key)}: ({int(r)}, {int(g)}, {int(b)}),")
+        lines.append("    },")
+        lines.append("}")
         return "\n".join(lines)
 
     if fmt is ExportFormat.CSS_VARS:
-        lines = [":root {"]
-        for idx, c in enumerate(colors, start=1):
-            lines.append(f"  --color-{idx}: {rgb_to_hex(c)};")
+        safe_comment = resolved_name.replace("*/", "* /")
+        lines = [f"/* {safe_comment} */", ":root {"]
+        for _, css_var, rgb in entries:
+            lines.append(f"  {css_var}: {rgb_to_hex(rgb)};")
         lines.append("}")
         return "\n".join(lines)
 

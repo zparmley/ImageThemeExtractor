@@ -1,5 +1,7 @@
 """Headless PySide6 UI smoke tests using QT_QPA_PLATFORM=offscreen."""
 
+import ast
+import json
 import os
 from pathlib import Path
 
@@ -9,7 +11,7 @@ import pytest
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
-from imagethemeextractor.core.exporters import ExportFormat, export_palette
+from imagethemeextractor.core.exporters import ExportFormat, export_palette, role_to_key
 from imagethemeextractor.core.models import DistributionWeights
 from imagethemeextractor.core.theme_roles import assign_theme_roles
 from imagethemeextractor.ui.main_window import MainWindow
@@ -59,6 +61,7 @@ def test_main_window_end_to_end_flow(qapp: QApplication, tmp_path: Path) -> None
     assert window.load_image(MOCKUP_IMAGE)
     assert window.image_view.has_image()
     assert window.extract_button.isEnabled()
+    assert window.results_panel.theme_name_edit.text() == "VeryRoughMockup"
 
     window.color_count_spin.setValue(4)
     window.extract_button.click()
@@ -100,21 +103,44 @@ def test_main_window_end_to_end_flow(qapp: QApplication, tmp_path: Path) -> None
     window.extract_button.click()
     qapp.processEvents()
     current = window.results_panel.current_colors
+    current_roles = window.results_panel.current_roles
     for idx in range(window.results_panel.export_combo.count()):
         window.results_panel.export_combo.setCurrentIndex(idx)
         window.results_panel.export_button.click()
         qapp.processEvents()
         fmt = window.results_panel.selected_format()
         assert isinstance(fmt, ExportFormat)
-        assert QGuiApplication.clipboard().text() == export_palette(current, fmt)
+        clip_text = QGuiApplication.clipboard().text()
+        assert clip_text == export_palette(current, fmt, roles=current_roles, theme_name="VeryRoughMockup")
+        if fmt in (ExportFormat.JSON_RGB, ExportFormat.JSON_HEX):
+            parsed = json.loads(clip_text)
+            assert list(parsed.keys()) == ["VeryRoughMockup"]
+            assert set(parsed["VeryRoughMockup"].keys()) == {"background", "text", "accent", "surface"}
+        elif fmt is ExportFormat.PYTHON_RGB:
+            parsed = ast.literal_eval(clip_text)
+            assert list(parsed.keys()) == ["VeryRoughMockup"]
+            assert set(parsed["VeryRoughMockup"].keys()) == {"background", "text", "accent", "surface"}
 
-    # Reset restores defaults and unmodified extracted palette
+    # Editing theme name updates exports and ExampleScene headline
+    window.results_panel.theme_name_edit.setText("Kayak Dawn")
+    qapp.processEvents()
+    window.results_panel.export_combo.setCurrentIndex(0)
+    window.results_panel.export_button.click()
+    qapp.processEvents()
+    renamed_export = json.loads(QGuiApplication.clipboard().text())
+    assert list(renamed_export.keys()) == ["Kayak Dawn"]
+    assert window.example_scene._headline.text() == "Kayak Dawn"
+
+    # Reset restores defaults, image theme name, and unmodified extracted palette
     window.reset_button.click()
     qapp.processEvents()
+    assert window.results_panel.theme_name == "VeryRoughMockup"
     assert window.color_count_spin.value() == 4
     assert all(slider.value() == 0 for slider in window.modifier_sliders.values())
     assert window.results_panel.current_colors == initial_colors
     window.close()
+    window.deleteLater()
+    qapp.processEvents()
 
 
 def test_main_window_lock_role_swap_and_presets(qapp: QApplication, tmp_path: Path) -> None:
@@ -152,6 +178,16 @@ def test_main_window_lock_role_swap_and_presets(qapp: QApplication, tmp_path: Pa
     assert win.results_panel.cards[0].role_combo.currentText() == role1_before
     assert win.results_panel.cards[1].role_combo.currentText() == role0_before
 
+    # Exported JSON reflects the theme name, swapped role keys, and current colors
+    win.results_panel.export_combo.setCurrentIndex(0)
+    win.results_panel.export_button.click()
+    qapp.processEvents()
+    exported = json.loads(QGuiApplication.clipboard().text())
+    assert list(exported.keys()) == ["VeryRoughMockup"]
+    inner = exported["VeryRoughMockup"]
+    assert inner[role_to_key(role1_before)] == list(win.results_panel.current_colors[0])
+    assert inner[role_to_key(role0_before)] == list(win.results_panel.current_colors[1])
+
     # Save preset with custom weights, modifier, palette, and swapped roles
     win.save_preset_by_name("Kayak Custom")
     assert win.preset_combo.currentText() == "Kayak Custom"
@@ -168,6 +204,7 @@ def test_main_window_lock_role_swap_and_presets(qapp: QApplication, tmp_path: Pa
     assert win2.preset_combo.currentText() == "Kayak Custom"
     assert win2.apply_preset_by_name("Kayak Custom")
     qapp.processEvents()
+    assert win2.results_panel.theme_name == "Kayak Custom"
     assert win2.results_panel.current_colors == saved_colors
     assert win2.results_panel.cards[0].role_combo.currentText() == role1_before
     assert win2.results_panel.cards[1].role_combo.currentText() == role0_before
@@ -178,4 +215,6 @@ def test_main_window_lock_role_swap_and_presets(qapp: QApplication, tmp_path: Pa
 
     win.close()
     win2.close()
+    win.deleteLater()
+    win2.deleteLater()
     qapp.processEvents()
