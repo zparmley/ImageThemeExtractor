@@ -2,11 +2,12 @@
 
 import numpy as np
 from PIL import Image
-from synthetic_data import make_synthetic_landscape
+from synthetic_data import make_synthetic_landscape, make_synthetic_sunset
 
-from imagethemeextractor.core.color_space import oklab_distance, oklab_to_oklch, srgb_to_oklab
+from imagethemeextractor.core.color_space import oklab_distance, oklab_to_oklch, relative_luminance, srgb_to_oklab
 from imagethemeextractor.core.extractor import extract_palette
-from imagethemeextractor.core.models import DistributionWeights, ExtractionConfig
+from imagethemeextractor.core.models import DistributionWeights, ExtractionConfig, ThemeBias
+from imagethemeextractor.core.theme_roles import assign_theme_roles
 
 
 def _min_pairwise_oklab_dist(colors: list[tuple[int, int, int]]) -> float:
@@ -161,3 +162,21 @@ def test_all_locked_and_out_of_range_locks() -> None:
     )
     assert len(res_oof.raw_colors) == 4
     assert res_oof.raw_colors[1] == (255, 0, 128)
+
+
+def test_theme_bias_shifts_extraction_and_background_lightness() -> None:
+    for scene in (make_synthetic_landscape(), make_synthetic_sunset()):
+        off_res = extract_palette(scene, ExtractionConfig(num_colors=4))
+        off_explicit = extract_palette(scene, ExtractionConfig(num_colors=4, theme_bias=ThemeBias.OFF))
+        assert off_explicit.raw_colors == off_res.raw_colors
+
+        light_res = extract_palette(scene, ExtractionConfig(num_colors=4, theme_bias=ThemeBias.LIGHT))
+        dark_res = extract_palette(scene, ExtractionConfig(num_colors=4, theme_bias=ThemeBias.DARK))
+
+        light_mean_l = float(np.mean(srgb_to_oklab(light_res.raw_colors)[:, 0]))
+        dark_mean_l = float(np.mean(srgb_to_oklab(dark_res.raw_colors)[:, 0]))
+        assert light_mean_l > dark_mean_l
+
+        light_bg = assign_theme_roles(light_res.raw_colors, theme_bias=ThemeBias.LIGHT).background
+        dark_bg = assign_theme_roles(dark_res.raw_colors, theme_bias=ThemeBias.DARK).background
+        assert relative_luminance(light_bg) > relative_luminance(dark_bg)

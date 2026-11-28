@@ -8,6 +8,7 @@ from imagethemeextractor.core.models import (
     DistributionWeights,
     ExtractionConfig,
     ModifierConfig,
+    ThemeBias,
 )
 from imagethemeextractor.core.presets import PresetStore, ThemePreset
 
@@ -19,11 +20,18 @@ def test_theme_preset_roundtrip_with_and_without_palette() -> None:
             num_colors=5,
             weights=DistributionWeights(0.2, 0.7, 0.1),
             seed=99,
+            theme_bias=ThemeBias.DARK,
         ),
         modifiers=ModifierConfig(warmth=0.25, saturation=0.4, lightness=-0.1, depth=0.6),
     )
     reloaded = ThemePreset.from_dict(preset_settings.to_dict())
     assert reloaded == preset_settings
+    assert reloaded.extraction.theme_bias is ThemeBias.DARK
+
+    # Legacy payloads missing theme_bias default cleanly to ThemeBias.OFF
+    legacy_payload = preset_settings.to_dict()
+    del legacy_payload["extraction"]["theme_bias"]
+    assert ThemePreset.from_dict(legacy_payload).extraction.theme_bias is ThemeBias.OFF
 
     preset_full = ThemePreset(
         name="Lake Kayak",

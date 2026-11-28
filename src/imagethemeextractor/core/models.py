@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import ClassVar
 
 RGB = tuple[int, int, int]
+
+
+class ThemeBias(str, Enum):
+    """Optional light/dark bias for extraction and semantic role assignment."""
+
+    OFF = "off"
+    LIGHT = "light"
+    DARK = "dark"
 
 
 def _clamp_unit(value: float) -> float:
@@ -45,6 +54,7 @@ class ExtractionConfig:
     num_colors: int = 4
     weights: DistributionWeights = DistributionWeights.BALANCED
     seed: int = 42
+    theme_bias: ThemeBias = ThemeBias.OFF
 
     def __post_init__(self) -> None:
         if not (2 <= self.num_colors <= 8):

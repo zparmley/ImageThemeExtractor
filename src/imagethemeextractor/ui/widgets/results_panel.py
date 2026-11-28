@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Sequence
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -20,7 +23,12 @@ from PySide6.QtWidgets import (
 )
 
 from imagethemeextractor.core.color_space import rgb_to_hex
-from imagethemeextractor.core.exporters import ExportFormat, export_palette
+from imagethemeextractor.core.exporters import (
+    ExportFormat,
+    default_export_filename,
+    export_file_filter,
+    export_palette,
+)
 from imagethemeextractor.core.models import RGB, ThemeAssignment
 from imagethemeextractor.core.theme_roles import active_roles_for_count
 
@@ -153,9 +161,10 @@ class ColorCardWidget(QFrame):
 
 
 class ResultsPanelWidget(QWidget):
-    """Scrollable swatch list, auto-role reset, and export dropdown + clipboard button."""
+    """Scrollable swatch list, auto-role reset, and Copy / Export controls."""
 
     colorCopied = Signal(str)
+    paletteCopied = Signal(str, object)
     paletteExported = Signal(str, object)
     lockToggled = Signal(int, bool)
     roleChangeRequested = Signal(int, str)
@@ -167,6 +176,10 @@ class ResultsPanelWidget(QWidget):
         self._colors: list[RGB] = []
         self._roles: list[str] = []
         self._cards: list[ColorCardWidget] = []
+        self._default_export_dir: Path | None = None
+        self._copy_reset_timer = QTimer(self)
+        self._copy_reset_timer.setSingleShot(True)
+        self._copy_reset_timer.timeout.connect(lambda: self.copy_button.setText("Copy"))
         self._export_reset_timer = QTimer(self)
         self._export_reset_timer.setSingleShot(True)
         self._export_reset_timer.timeout.connect(lambda: self.export_button.setText("Export"))
@@ -205,9 +218,9 @@ class ResultsPanelWidget(QWidget):
         self._scroll.setWidget(self._list_container)
         layout.addWidget(self._scroll, stretch=1)
 
-        # Bottom bar: Auto Roles (left) + Export format & button (right)
+        # Bottom bar: Auto Roles (left) + Export format, Copy, Export (right)
         export_bar = QHBoxLayout()
-        export_bar.setSpacing(8)
+        export_bar.setSpacing(6)
 
         self.auto_roles_button = QPushButton("Auto Roles")
         self.auto_roles_button.setEnabled(False)
@@ -219,13 +232,20 @@ class ResultsPanelWidget(QWidget):
 
         self.export_combo = QComboBox()
         for fmt in ExportFormat:
-            self.export_combo.addItem(fmt.value, fmt)
+            self.export_combo.addItem(fmt.value, fmt.value)
         self.export_combo.setEnabled(False)
         export_bar.addWidget(self.export_combo)
 
+        self.copy_button = QPushButton("Copy")
+        self.copy_button.setEnabled(False)
+        self.copy_button.setToolTip("Copy formatted theme to clipboard")
+        self.copy_button.clicked.connect(self.copy_to_clipboard)
+        export_bar.addWidget(self.copy_button)
+
         self.export_button = QPushButton("Export")
         self.export_button.setEnabled(False)
-        self.export_button.clicked.connect(self.export_to_clipboard)
+        self.export_button.setToolTip("Save formatted theme to a file")
+        self.export_button.clicked.connect(self.export_to_file_dialog)
         export_bar.addWidget(self.export_button)
 
         layout.addLayout(export_bar)
@@ -249,9 +269,23 @@ class ResultsPanelWidget(QWidget):
     def set_theme_name(self, name: str) -> None:
         self.theme_name_edit.setText(name)
 
+    def set_default_export_dir(self, directory: Path | None) -> None:
+        self._default_export_dir = Path(directory) if directory is not None else None
+
     def selected_format(self) -> ExportFormat:
         fmt = self.export_combo.currentData()
-        return fmt if isinstance(fmt, ExportFormat) else ExportFormat.JSON_RGB
+        if isinstance(fmt, ExportFormat):
+            return fmt
+        if isinstance(fmt, str):
+            try:
+                return ExportFormat(fmt)
+            except ValueError:
+                pass
+        text = self.export_combo.currentText()
+        try:
+            return ExportFormat(text)
+        except ValueError:
+            return ExportFormat.JSON_RGB
 
     def set_palette(
         self,
@@ -267,6 +301,7 @@ class ResultsPanelWidget(QWidget):
             self._empty_label.show()
             self.auto_roles_button.setEnabled(False)
             self.export_combo.setEnabled(False)
+            self.copy_button.setEnabled(False)
             self.export_button.setEnabled(False)
             return
 
@@ -298,6 +333,7 @@ class ResultsPanelWidget(QWidget):
 
         self.auto_roles_button.setEnabled(True)
         self.export_combo.setEnabled(True)
+        self.copy_button.setEnabled(True)
         self.export_button.setEnabled(True)
 
     def clear(self) -> None:
@@ -311,10 +347,10 @@ class ResultsPanelWidget(QWidget):
             card.deleteLater()
         self._cards.clear()
 
-    def export_to_clipboard(self) -> str:
-        if not self._colors:
-            return ""
+    def format_current_palette(self) -> tuple[str, ExportFormat]:
         fmt = self.selected_format()
+        if not self._colors:
+            return "", fmt
         roles = self._roles if len(self._roles) == len(self._colors) else None
         text = export_palette(
             self._colors,
@@ -322,10 +358,49 @@ class ResultsPanelWidget(QWidget):
             roles=roles,
             theme_name=self.theme_name or None,
         )
+        return text, fmt
+
+    def copy_to_clipboard(self) -> str:
+        text, fmt = self.format_current_palette()
+        if not text:
+            return ""
         clipboard = QGuiApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(text)
-        self.export_button.setText("Copied!")
-        self._export_reset_timer.start(1400)
-        self.paletteExported.emit(text, fmt)
+        self.copy_button.setText("Copied!")
+        self._copy_reset_timer.start(1400)
+        self.paletteCopied.emit(text, fmt)
         return text
+
+    def default_export_path(self) -> str:
+        filename = default_export_filename(self.theme_name, self.selected_format())
+        if self._default_export_dir is not None and self._default_export_dir.exists():
+            return str(self._default_export_dir / filename)
+        return filename
+
+    def export_to_file(self, path: str | Path) -> Path:
+        text, fmt = self.format_current_palette()
+        resolved = Path(path)
+        resolved.write_text(text + "\n", encoding="utf-8")
+        self.export_button.setText("Saved!")
+        self._export_reset_timer.start(1400)
+        self.paletteExported.emit(str(resolved), fmt)
+        return resolved
+
+    def export_to_file_dialog(self) -> Path | None:
+        if not self._colors:
+            return None
+        fmt = self.selected_format()
+        selected_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Theme",
+            self.default_export_path(),
+            export_file_filter(fmt),
+        )
+        if not selected_path:
+            return None
+        try:
+            return self.export_to_file(selected_path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Export Failed", f"Could not save {selected_path}:\n{exc}")
+            return None

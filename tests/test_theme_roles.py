@@ -2,7 +2,8 @@
 
 import pytest
 
-from imagethemeextractor.core.color_space import wcag_contrast_ratio
+from imagethemeextractor.core.color_space import relative_luminance, wcag_contrast_ratio
+from imagethemeextractor.core.models import ThemeBias
 from imagethemeextractor.core.theme_roles import (
     assign_theme_roles,
     build_theme_assignment,
@@ -54,3 +55,18 @@ def test_swap_theme_role_and_validation() -> None:
 
     with pytest.raises(ValueError):
         build_theme_assignment(colors, ["Background", "Background", "Accent", "Surface"])
+
+
+def test_theme_bias_light_dark_and_off() -> None:
+    colors = FULL_8[:6]
+    off_default = assign_theme_roles(colors)
+    off_explicit = assign_theme_roles(colors, theme_bias=ThemeBias.OFF)
+    assert off_explicit == off_default
+
+    light_roles = assign_theme_roles(colors, theme_bias=ThemeBias.LIGHT)
+    dark_roles = assign_theme_roles(colors, theme_bias=ThemeBias.DARK)
+
+    assert relative_luminance(light_roles.background) > relative_luminance(dark_roles.background)
+    assert relative_luminance(light_roles.text) < relative_luminance(dark_roles.text)
+    assert wcag_contrast_ratio(light_roles.background, light_roles.text) >= 4.5
+    assert wcag_contrast_ratio(dark_roles.background, dark_roles.text) >= 4.5

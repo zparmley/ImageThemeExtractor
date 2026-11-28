@@ -13,6 +13,7 @@ from imagethemeextractor.core.models import (
     DistributionWeights,
     ExtractionConfig,
     ModifierConfig,
+    ThemeBias,
 )
 from imagethemeextractor.core.theme_roles import active_roles_for_count
 
@@ -73,6 +74,7 @@ class ThemePreset:
                     "gradient": w.gradient,
                 },
                 "seed": self.extraction.seed,
+                "theme_bias": self.extraction.theme_bias.value,
             },
             "modifiers": {
                 "warmth": self.modifiers.warmth,
@@ -104,10 +106,14 @@ class ThemePreset:
             gradient=float(w_data.get("gradient", 1.0 / 3.0)),
         ).normalized()
 
+        bias_raw = str(ext_data.get("theme_bias", ThemeBias.OFF.value)).strip().lower()
+        theme_bias = ThemeBias(bias_raw)
+
         extraction = ExtractionConfig(
             num_colors=int(ext_data.get("num_colors", 4)),
             weights=weights,
             seed=int(ext_data.get("seed", 42)),
+            theme_bias=theme_bias,
         )
         modifiers = ModifierConfig(
             warmth=float(mod_data.get("warmth", 0.0)),

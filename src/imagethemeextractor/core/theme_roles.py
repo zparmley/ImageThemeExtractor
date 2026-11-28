@@ -12,7 +12,7 @@ from imagethemeextractor.core.color_space import (
     srgb_to_oklab,
     wcag_contrast_ratio,
 )
-from imagethemeextractor.core.models import RGB, ThemeAssignment
+from imagethemeextractor.core.models import RGB, ThemeAssignment, ThemeBias
 
 ROLE_ORDER: tuple[str, ...] = (
     "Background",
@@ -87,7 +87,10 @@ def swap_theme_role(
     return build_theme_assignment(colors, updated)
 
 
-def assign_theme_roles(colors: Sequence[RGB]) -> ThemeAssignment:
+def assign_theme_roles(
+    colors: Sequence[RGB],
+    theme_bias: ThemeBias = ThemeBias.OFF,
+) -> ThemeAssignment:
     """Assign semantic UI roles deterministically for 2..8 colors."""
     n = len(colors)
     if not (2 <= n <= 8):
@@ -107,15 +110,33 @@ def assign_theme_roles(colors: Sequence[RGB]) -> ThemeAssignment:
         index_by_role[role] = idx
         role_by_index[idx] = role
 
-    # 1. Background: maximizes max contrast to any peer while favoring calmer chroma
-    bg_idx = max(
-        remaining,
-        key=lambda i: (
-            max(wcag_contrast_ratio(colors[i], colors[j]) for j in range(n) if j != i)
-            - 1.5 * float(C_vals[i]),
-            -i,
-        ),
-    )
+    max_contrast = [
+        max(wcag_contrast_ratio(colors[i], colors[j]) for j in range(n) if j != i)
+        for i in range(n)
+    ]
+
+    # 1. Background: maximizes contrast/calmness, biased toward light or dark when requested
+    if theme_bias is ThemeBias.LIGHT:
+        bg_idx = max(
+            remaining,
+            key=lambda i: (
+                8.0 * float(L_vals[i]) + 0.5 * max_contrast[i] - 2.0 * float(C_vals[i]),
+                -i,
+            ),
+        )
+    elif theme_bias is ThemeBias.DARK:
+        bg_idx = max(
+            remaining,
+            key=lambda i: (
+                8.0 * (1.0 - float(L_vals[i])) + 0.5 * max_contrast[i] - 2.0 * float(C_vals[i]),
+                -i,
+            ),
+        )
+    else:
+        bg_idx = max(
+            remaining,
+            key=lambda i: (max_contrast[i] - 1.5 * float(C_vals[i]), -i),
+        )
     _claim("Background", bg_idx)
 
     # 2. Text: highest WCAG contrast against Background

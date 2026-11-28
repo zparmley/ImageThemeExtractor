@@ -14,6 +14,9 @@ from imagethemeextractor.core.color_space import (
 )
 from imagethemeextractor.core.exporters import (
     ExportFormat,
+    default_export_filename,
+    export_extension,
+    export_file_filter,
     export_palette,
     role_to_css_var,
     role_to_key,
@@ -26,6 +29,7 @@ from imagethemeextractor.core.models import (
     ModifierConfig,
     PaletteResult,
     ThemeAssignment,
+    ThemeBias,
 )
 from imagethemeextractor.core.modifiers import apply_modifiers
 from imagethemeextractor.core.presets import DEFAULT_PRESETS_DIR, PresetStore, ThemePreset
@@ -48,12 +52,16 @@ __all__ = [
     "RGB",
     "ROLE_ORDER",
     "ThemeAssignment",
+    "ThemeBias",
     "ThemePreset",
     "active_roles_for_count",
     "apply_modifiers",
     "assign_theme_roles",
     "build_theme_assignment",
     "contrasting_bw",
+    "default_export_filename",
+    "export_extension",
+    "export_file_filter",
     "export_palette",
     "extract_palette",
     "load_image_pixels",

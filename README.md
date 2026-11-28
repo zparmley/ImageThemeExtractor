@@ -7,10 +7,11 @@ A PySide6 desktop application for extracting 2–8 color themes from photographs
 - **Tri-Axis Palette Extraction (V 0.0.1)**: Interactive ternary triangle picker blending **Dominant**, **Gradient**, and **Disparate** color selection in OKLab space.
 - **Live OKLCH Modifiers (V 0.0.1)**: Adjust **Warmth**, **Saturation**, **Lightness**, and **Depth** in real time without re-clustering.
 - **Progressive Example Scene (V 0.0.1)**: Miniature UI preview that adapts its hierarchy to showcase every color from 2 to 8 swatches.
-- **Clipboard Export (V 0.0.1 / V 0.0.2)**: Auto-fill and edit a **Theme Name** (seeded from the image filename) and export named, role-keyed palettes (`{ "<theme_name>": { "background": ..., "text": ... } }`) as JSON RGB, JSON Hex, Python RGB dicts, or `--color-<role>` CSS custom properties, or click any swatch card to copy its hex code.
+- **Clipboard Copy & File Export (V 0.0.1 / V 0.0.2)**: Auto-fill and edit a **Theme Name** (seeded from the image filename), click **Copy** to copy named, role-keyed palettes (`{ "<theme_name>": { "background": ..., "text": ... } }`) to the clipboard, or click **Export** to save as `<theme_name>.json`, `<theme_name>.py`, or `<theme_name>.css`. Individual swatch cards can also be clicked to copy their hex code.
 - **Click-to-Lock Swatches (V 0.0.2)**: Pin favorite swatches at their exact slots while re-extracting or adjusting the ternary picker.
 - **Manual Role Swapping (V 0.0.2)**: Reassign `Background`, `Text`, `Accent`, `Surface`, etc. per swatch card (with **Auto Roles** reset) to customize `Example Scene` live.
 - **Save & Load Presets (V 0.0.2)**: Persist extraction settings, modifiers, and optional palettes locally in `~/.imagethemeextractor/presets/`.
+- **Theme Mode Bias (V 0.0.2)**: Three-way **Bias** toggle (`Off`, `Light`, `Dark`) to steer extraction and `Background` / `Text` role assignment toward light-mode or dark-mode themes.
 
 ## Setup & Usage
 

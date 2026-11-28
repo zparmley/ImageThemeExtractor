@@ -273,3 +273,68 @@ Prepared the repository for public GitHub release by rewriting git history to re
 - `tests/synthetic_data.py` — Added deterministic synthetic image and OKLCH palette generators.
 - `tests/test_extractor.py`, `tests/test_reference_benchmark.py`, `tests/test_ui_smoke.py` — Replaced external asset paths with synthetic test helpers.
 - `docs/spec-v0.0.1.md`, `README.md` — Updated benchmark and license documentation.
+
+## 2026-11-28.1 Add three-way light/dark/off theme bias
+
+Author: antigravity/gemini-4
+Areas: core, ui, tests, docs
+
+### Summary
+
+Added a three-way `ThemeBias` (`Off`, `Light`, `Dark`, defaulting to `Off`) across extraction, semantic role assignment, preset persistence, and the `Extract Settings` UI. Light and Dark bias steer both palette extraction and `Background`/`Text` role selection toward light-mode or dark-mode themes while keeping `Off` identical to prior behavior.
+
+### Outcomes
+
+- Added `ThemeBias` enum (`off`, `light`, `dark`) to `ExtractionConfig`, `ThemePreset` serialization (backward-compatible default `off`), `extract_palette`, and `assign_theme_roles`.
+- Added a three-way segmented **Bias** control (`Off`, `Light`, `Dark`) in `MainWindow`, updating role assignments live on toggle and resetting to `Off` via `Reset`.
+- Added unit and UI smoke tests covering `ThemeBias` extraction, role assignment, preset round-trip, and `MainWindow` interactions.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (40 passed, 0 failed); offscreen render (`ui_preview_bias.png`) confirmed clean layout and Light-mode `Example Scene` preview.
+
+### Decisions
+
+- **D-016**: Apply `ThemeBias` symmetrically in both `extract_palette` (anchor + greedy scoring) and `assign_theme_roles` (`Background` scoring), defaulting to `ThemeBias.OFF` — Ensures images yield genuinely bright/dark canvases with a contrasting text peer while letting toggling update existing palettes immediately. (Rejected: post-hoc lightness shifting alone, role-only biasing without extraction awareness)
+
+### Findings
+
+- Multiplying `cand_L` by `(1.0 - 0.5 * norm_chroma)` during `ThemeBias.LIGHT` anchor scoring suppressed bright saturated regions (such as the golden horizon in `make_synthetic_sunset()`); switching to additive `0.65 * cand_L - 0.10 * norm_chroma` with a `max(ref_L) < 0.70` bright-canvas threshold resolved symmetry cleanly (`src/imagethemeextractor/core/extractor.py`).
+
+### Changelog
+
+- `src/imagethemeextractor/core/models.py`, `__init__.py` — Added `ThemeBias` enum and `ExtractionConfig.theme_bias`.
+- `src/imagethemeextractor/core/extractor.py` — Added `ThemeBias.LIGHT` / `ThemeBias.DARK` anchor and greedy selection terms.
+- `src/imagethemeextractor/core/theme_roles.py` — Added `theme_bias` parameter to `assign_theme_roles`.
+- `src/imagethemeextractor/core/presets.py` — Persisted `theme_bias` in `ThemePreset` JSON with `off` fallback.
+- `src/imagethemeextractor/ui/main_window.py` — Added 3-way segmented **Bias** control (`Off`, `Light`, `Dark`).
+- `tests/test_extractor.py`, `test_theme_roles.py`, `test_presets.py`, `test_ui_smoke.py` — Added `ThemeBias` test coverage.
+- `docs/spec-v0.0.2.md`, `README.md` — Documented the three-way theme bias option.
+
+## 2026-11-28.2 Split clipboard Copy and file-dialog Export buttons
+
+Author: antigravity/gemini-4
+Areas: core, ui, tests, docs
+
+### Summary
+
+Split clipboard copying and file saving in `ResultsPanelWidget` into dedicated **Copy** and **Export** buttons. **Copy** copies the formatted theme to the clipboard, while **Export** opens a save-file dialog pre-populated with `<theme_name>.json`, `<theme_name>.py`, or `<theme_name>.css` and writes the formatted output to disk.
+
+### Outcomes
+
+- Added `export_extension`, `export_file_filter`, and `default_export_filename` to `src/imagethemeextractor/core/exporters.py`.
+- Added `copy_button` (`copy_to_clipboard` + `paletteCopied` signal) and updated `export_button` (`export_to_file_dialog` / `export_to_file` + `paletteExported` signal) in `ResultsPanelWidget`, defaulting the save directory to the loaded image's parent folder.
+- Fixed `ResultsPanelWidget.selected_format()` so `str(Enum)` values returned as plain `str` by PySide6 `QComboBox.currentData()` convert back to `ExportFormat` instead of falling back to `ExportFormat.JSON_RGB`.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (42 passed, 0 failed); offscreen render (`ui_preview_copy_export.png`) confirmed clean bottom-bar alignment.
+
+### Decisions
+
+- **D-017**: Separate `Copy` (clipboard) and `Export` (OS save-file dialog defaulting to `<theme_name>.json|py|css` in the loaded photo's directory) in `ResultsPanelWidget` — Preserves one-click clipboard copy while enabling direct file export without altering existing format options. (Rejected: replacing clipboard copy without a `Copy` button, auto-saving without confirmation dialog)
+
+### Findings
+
+- In PySide6 6.12, passing a `str(Enum)` (`ExportFormat`) to `QComboBox.addItem(label, userData)` causes `QVariant` to store it as a plain `str`, so `isinstance(currentData(), ExportFormat)` evaluated to `False` and silently fell back to `ExportFormat.JSON_RGB` (`src/imagethemeextractor/ui/widgets/results_panel.py`). Storing `fmt.value` and coercing via `ExportFormat(...)` resolved the bug across all 4 formats.
+
+### Changelog
+
+- `src/imagethemeextractor/core/exporters.py`, `__init__.py` — Added `export_extension`, `export_file_filter`, and `default_export_filename`.
+- `src/imagethemeextractor/ui/widgets/results_panel.py`, `ui/main_window.py` — Split `Copy` and `Export` handlers, added default export directory wiring, and fixed `selected_format()` `QVariant` coercion.
+- `tests/test_exporters.py`, `tests/test_ui_smoke.py` — Added filename/filter tests, distinct `ExportFormat` coverage, and `QFileDialog.getSaveFileName` export tests.
+- `docs/spec-v0.0.2.md`, `README.md` — Documented separate `Copy` and `Export` buttons.

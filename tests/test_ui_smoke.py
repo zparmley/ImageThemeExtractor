@@ -9,11 +9,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 from synthetic_data import make_synthetic_landscape
 
+from imagethemeextractor.core.color_space import relative_luminance
 from imagethemeextractor.core.exporters import ExportFormat, export_palette, role_to_key
-from imagethemeextractor.core.models import DistributionWeights
+from imagethemeextractor.core.models import DistributionWeights, ThemeBias
 from imagethemeextractor.core.theme_roles import assign_theme_roles
 from imagethemeextractor.ui.main_window import MainWindow
 from imagethemeextractor.ui.widgets.ternary_picker import (
@@ -114,12 +115,14 @@ def test_main_window_end_to_end_flow(
     qapp.processEvents()
     current = window.results_panel.current_colors
     current_roles = window.results_panel.current_roles
+    seen_formats: set[ExportFormat] = set()
     for idx in range(window.results_panel.export_combo.count()):
         window.results_panel.export_combo.setCurrentIndex(idx)
-        window.results_panel.export_button.click()
+        window.results_panel.copy_button.click()
         qapp.processEvents()
         fmt = window.results_panel.selected_format()
         assert isinstance(fmt, ExportFormat)
+        seen_formats.add(fmt)
         clip_text = QGuiApplication.clipboard().text()
         assert clip_text == export_palette(current, fmt, roles=current_roles, theme_name="alpine_kayak")
         if fmt in (ExportFormat.JSON_RGB, ExportFormat.JSON_HEX):
@@ -130,12 +133,13 @@ def test_main_window_end_to_end_flow(
             parsed = ast.literal_eval(clip_text)
             assert list(parsed.keys()) == ["alpine_kayak"]
             assert set(parsed["alpine_kayak"].keys()) == {"background", "text", "accent", "surface"}
+    assert seen_formats == set(ExportFormat)
 
-    # Editing theme name updates exports and ExampleScene headline
+    # Editing theme name updates Copy output and ExampleScene headline
     window.results_panel.theme_name_edit.setText("Kayak Dawn")
     qapp.processEvents()
     window.results_panel.export_combo.setCurrentIndex(0)
-    window.results_panel.export_button.click()
+    window.results_panel.copy_button.click()
     qapp.processEvents()
     renamed_export = json.loads(QGuiApplication.clipboard().text())
     assert list(renamed_export.keys()) == ["Kayak Dawn"]
@@ -192,9 +196,9 @@ def test_main_window_lock_role_swap_and_presets(
     assert win.results_panel.cards[0].role_combo.currentText() == role1_before
     assert win.results_panel.cards[1].role_combo.currentText() == role0_before
 
-    # Exported JSON reflects the theme name, swapped role keys, and current colors
+    # Copied JSON reflects the theme name, swapped role keys, and current colors
     win.results_panel.export_combo.setCurrentIndex(0)
-    win.results_panel.export_button.click()
+    win.results_panel.copy_button.click()
     qapp.processEvents()
     exported = json.loads(QGuiApplication.clipboard().text())
     assert list(exported.keys()) == ["alpine_kayak"]
@@ -231,4 +235,113 @@ def test_main_window_lock_role_swap_and_presets(
     win2.close()
     win.deleteLater()
     win2.deleteLater()
+    qapp.processEvents()
+
+
+def test_main_window_three_way_theme_bias(
+    qapp: QApplication,
+    tmp_path: Path,
+    sample_image_path: Path,
+) -> None:
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.current_theme_bias() is ThemeBias.OFF
+    assert win.load_image(sample_image_path)
+
+    # Light mode bias
+    win.bias_buttons[ThemeBias.LIGHT].click()
+    qapp.processEvents()
+    assert win.current_extraction_config().theme_bias is ThemeBias.LIGHT
+    win.extract_button.click()
+    qapp.processEvents()
+    light_bg_idx = win.results_panel.current_roles.index("Background")
+    light_bg = win.results_panel.current_colors[light_bg_idx]
+
+    # Save Light-biased preset
+    win.save_preset_by_name("Alpine Light")
+
+    # Dark mode bias
+    win.bias_buttons[ThemeBias.DARK].click()
+    qapp.processEvents()
+    assert win.current_extraction_config().theme_bias is ThemeBias.DARK
+    win.extract_button.click()
+    qapp.processEvents()
+    dark_bg_idx = win.results_panel.current_roles.index("Background")
+    dark_bg = win.results_panel.current_colors[dark_bg_idx]
+
+    assert relative_luminance(light_bg) > relative_luminance(dark_bg)
+
+    # Reset returns bias to Off
+    win.reset_button.click()
+    qapp.processEvents()
+    assert win.current_theme_bias() is ThemeBias.OFF
+
+    # Applying saved Light preset restores Light bias
+    assert win.apply_preset_by_name("Alpine Light")
+    qapp.processEvents()
+    assert win.current_theme_bias() is ThemeBias.LIGHT
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_main_window_export_file_dialog(
+    qapp: QApplication,
+    tmp_path: Path,
+    sample_image_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.load_image(sample_image_path)
+    win.extract_button.click()
+    qapp.processEvents()
+
+    captured_defaults: list[str] = []
+
+    def _fake_save_dialog(_parent, _title, default_path: str, _file_filter: str):
+        captured_defaults.append(default_path)
+        return default_path, ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", _fake_save_dialog)
+
+    # JSON export defaults to alpine_kayak.json
+    win.results_panel.export_combo.setCurrentIndex(0)
+    win.results_panel.export_button.click()
+    qapp.processEvents()
+    json_out = Path(captured_defaults[-1])
+    assert json_out.name == "alpine_kayak.json"
+    assert json_out.exists()
+    assert list(json.loads(json_out.read_text(encoding="utf-8")).keys()) == ["alpine_kayak"]
+
+    # Python export defaults to alpine_kayak.py
+    py_idx = win.results_panel.export_combo.findText(ExportFormat.PYTHON_RGB.value)
+    assert py_idx >= 0
+    win.results_panel.export_combo.setCurrentIndex(py_idx)
+    win.results_panel.export_button.click()
+    qapp.processEvents()
+    py_out = Path(captured_defaults[-1])
+    assert py_out.name == "alpine_kayak.py"
+    assert py_out.exists()
+    assert list(ast.literal_eval(py_out.read_text(encoding="utf-8")).keys()) == ["alpine_kayak"]
+
+    # CSS export defaults to alpine_kayak.css
+    css_idx = win.results_panel.export_combo.findText(ExportFormat.CSS_VARS.value)
+    assert css_idx >= 0
+    win.results_panel.export_combo.setCurrentIndex(css_idx)
+    win.results_panel.export_button.click()
+    qapp.processEvents()
+    css_out = Path(captured_defaults[-1])
+    assert css_out.name == "alpine_kayak.css"
+    assert css_out.exists()
+    assert css_out.read_text(encoding="utf-8").startswith("/* alpine_kayak */\n:root {")
+
+    # Cancelled save dialog writes nothing
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: ("", ""))
+    win.results_panel.theme_name_edit.setText("cancelled_theme")
+    win.results_panel.export_button.click()
+    qapp.processEvents()
+    assert not (tmp_path / "cancelled_theme.css").exists()
+
+    win.close()
+    win.deleteLater()
     qapp.processEvents()

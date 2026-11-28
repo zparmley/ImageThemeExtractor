@@ -14,7 +14,7 @@ from imagethemeextractor.core.color_space import (
     oklch_to_srgb_gamut_mapped,
     srgb_to_oklab,
 )
-from imagethemeextractor.core.models import ExtractionConfig, PaletteResult, RGB
+from imagethemeextractor.core.models import ExtractionConfig, PaletteResult, RGB, ThemeBias
 
 
 def load_image_pixels(source: Path | str | Image.Image, max_dim: int = 200) -> np.ndarray:
@@ -226,6 +226,10 @@ def extract_palette(
             + w_disp * (0.45 * norm_freq + 0.55 * norm_chroma)
             + w_grad * (0.45 * norm_freq + 0.55 * norm_hue_family)
         )
+        if config.theme_bias is ThemeBias.LIGHT:
+            anchor_scores = anchor_scores + 0.65 * cand_L - 0.10 * norm_chroma
+        elif config.theme_bias is ThemeBias.DARK:
+            anchor_scores = anchor_scores + 0.65 * (1.0 - cand_L) - 0.10 * norm_chroma
         anchor_scores = np.where(non_noise, anchor_scores, anchor_scores - 10.0)
         anchor_idx = int(np.argmax(anchor_scores))
 
@@ -296,6 +300,20 @@ def extract_palette(
         score_grad = (0.70 * hue_sim_sharp[remaining] + 0.30 * lightness_step_score) * distinct_factor
 
         total_score = w_dom * score_dom + w_disp * score_disp + w_grad * score_grad
+        if config.theme_bias is ThemeBias.LIGHT:
+            if float(np.max(ref_L)) < 0.70:
+                total_score = total_score + 0.60 * cand_L[remaining]
+            elif float(np.min(ref_L)) > 0.45:
+                total_score = total_score + 0.45 * (1.0 - cand_L[remaining])
+            else:
+                total_score = total_score + 0.40 * cand_L[remaining]
+        elif config.theme_bias is ThemeBias.DARK:
+            if float(np.min(ref_L)) > 0.35:
+                total_score = total_score + 0.60 * (1.0 - cand_L[remaining])
+            elif float(np.max(ref_L)) < 0.65:
+                total_score = total_score + 0.45 * cand_L[remaining]
+            else:
+                total_score = total_score + 0.40 * (1.0 - cand_L[remaining])
         total_score = np.where(min_dists < 0.015, total_score - 1e6, total_score)
 
         best_local = int(np.argmax(total_score))

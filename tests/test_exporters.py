@@ -8,6 +8,9 @@ import pytest
 
 from imagethemeextractor.core.exporters import (
     ExportFormat,
+    default_export_filename,
+    export_extension,
+    export_file_filter,
     export_palette,
     role_to_css_var,
     role_to_key,
@@ -92,3 +95,21 @@ def test_export_default_theme_name_positional_fallback_and_validation() -> None:
 
     with pytest.raises(ValueError):
         export_palette(three, ExportFormat.JSON_HEX, roles=["Background", "Text"])
+
+
+def test_export_filenames_extensions_and_filters() -> None:
+    assert export_extension(ExportFormat.JSON_RGB) == ".json"
+    assert export_extension(ExportFormat.JSON_HEX) == ".json"
+    assert export_extension(ExportFormat.PYTHON_RGB) == ".py"
+    assert export_extension(ExportFormat.CSS_VARS) == ".css"
+
+    assert "*.json" in export_file_filter(ExportFormat.JSON_RGB)
+    assert "*.py" in export_file_filter(ExportFormat.PYTHON_RGB)
+    assert "*.css" in export_file_filter(ExportFormat.CSS_VARS)
+
+    assert default_export_filename("Alpine Lake", ExportFormat.JSON_RGB) == "Alpine Lake.json"
+    assert default_export_filename("Alpine Lake", ExportFormat.PYTHON_RGB) == "Alpine Lake.py"
+    assert default_export_filename("Alpine Lake", ExportFormat.CSS_VARS) == "Alpine Lake.css"
+    assert default_export_filename("  ", ExportFormat.JSON_HEX) == "theme.json"
+    assert default_export_filename("a/b:c*", ExportFormat.PYTHON_RGB) == "a_b_c_.py"
+    assert default_export_filename("my_theme.json", ExportFormat.JSON_RGB) == "my_theme.json"

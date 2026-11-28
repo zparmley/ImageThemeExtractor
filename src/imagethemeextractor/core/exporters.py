@@ -13,12 +13,45 @@ from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
 
 class ExportFormat(str, Enum):
-    """Supported clipboard export formats."""
+    """Supported export formats."""
 
     JSON_RGB = "JSON (RGB)"
     JSON_HEX = "JSON (Hex)"
     PYTHON_RGB = "Python (RGB)"
     CSS_VARS = "CSS Variables"
+
+
+def export_extension(fmt: ExportFormat) -> str:
+    """Return the default file extension (with leading dot) for an ExportFormat."""
+    if fmt in (ExportFormat.JSON_RGB, ExportFormat.JSON_HEX):
+        return ".json"
+    if fmt is ExportFormat.PYTHON_RGB:
+        return ".py"
+    if fmt is ExportFormat.CSS_VARS:
+        return ".css"
+    raise ValueError(f"Unsupported export format: {fmt}")
+
+
+def export_file_filter(fmt: ExportFormat) -> str:
+    """Return the QFileDialog file filter string for an ExportFormat."""
+    if fmt in (ExportFormat.JSON_RGB, ExportFormat.JSON_HEX):
+        return "JSON Files (*.json);;All Files (*)"
+    if fmt is ExportFormat.PYTHON_RGB:
+        return "Python Files (*.py);;All Files (*)"
+    if fmt is ExportFormat.CSS_VARS:
+        return "CSS Files (*.css);;All Files (*)"
+    raise ValueError(f"Unsupported export format: {fmt}")
+
+
+def default_export_filename(theme_name: str | None, fmt: ExportFormat) -> str:
+    """Build a sanitized default filename `<theme_name><ext>` for saving."""
+    ext = export_extension(fmt)
+    raw = (theme_name or "").strip() or "theme"
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw).strip(" .")
+    base = cleaned or "theme"
+    if base.lower().endswith(ext):
+        return base
+    return f"{base}{ext}"
 
 
 def role_to_key(role: str) -> str:

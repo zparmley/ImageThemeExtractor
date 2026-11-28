@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -32,6 +33,7 @@ from imagethemeextractor.core.models import (
     ModifierConfig,
     PaletteResult,
     ThemeAssignment,
+    ThemeBias,
 )
 from imagethemeextractor.core.modifiers import apply_modifiers
 from imagethemeextractor.core.presets import DEFAULT_PRESETS_DIR, PresetStore, ThemePreset
@@ -101,6 +103,7 @@ class MainWindow(QMainWindow):
         results_layout.setContentsMargins(10, 10, 10, 10)
         self.results_panel = ResultsPanelWidget()
         self.results_panel.colorCopied.connect(self._on_color_copied)
+        self.results_panel.paletteCopied.connect(self._on_palette_copied)
         self.results_panel.paletteExported.connect(self._on_palette_exported)
         self.results_panel.lockToggled.connect(self._on_lock_toggled)
         self.results_panel.roleChangeRequested.connect(self._on_role_change_requested)
@@ -169,6 +172,38 @@ class MainWindow(QMainWindow):
         count_row.addWidget(self.color_count_slider, stretch=1)
         count_row.addWidget(self.color_count_spin)
         controls_col.addLayout(count_row)
+
+        # Three-way theme bias: Off | Light | Dark
+        bias_row = QHBoxLayout()
+        bias_row.setSpacing(4)
+        bias_lbl = QLabel("Bias")
+        bias_lbl.setMinimumWidth(68)
+        bias_row.addWidget(bias_lbl)
+
+        self.bias_group = QButtonGroup(self)
+        self.bias_group.setExclusive(True)
+        self.bias_buttons: dict[ThemeBias, QPushButton] = {}
+        bias_btn_style = (
+            "QPushButton { background-color: #FFFFFF; color: #4A5362; border: 1px solid #C6CDD8; "
+            "border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 500; }"
+            "QPushButton:checked { background-color: #E3EDFF; color: #1E54BA; border: 1px solid #2E6CDC; "
+            "font-weight: 600; }"
+        )
+        for bias_opt, title in (
+            (ThemeBias.OFF, "Off"),
+            (ThemeBias.LIGHT, "Light"),
+            (ThemeBias.DARK, "Dark"),
+        ):
+            btn = QPushButton(title)
+            btn.setCheckable(True)
+            btn.setChecked(bias_opt is ThemeBias.OFF)
+            btn.setStyleSheet(bias_btn_style)
+            self.bias_group.addButton(btn)
+            self.bias_buttons[bias_opt] = btn
+            bias_row.addWidget(btn, stretch=1)
+
+        self.bias_group.buttonClicked.connect(self._on_bias_changed)
+        controls_col.addLayout(bias_row)
 
         # Post-extraction OKLCH modifiers
         self.modifier_sliders: dict[str, QSlider] = {}
@@ -255,10 +290,27 @@ class MainWindow(QMainWindow):
             prefix = "+" if val > 0 else ""
             self._modifier_labels[key].setText(f"{prefix}{val}")
 
+    def current_theme_bias(self) -> ThemeBias:
+        for bias_opt, btn in self.bias_buttons.items():
+            if btn.isChecked():
+                return bias_opt
+        return ThemeBias.OFF
+
+    def set_theme_bias(self, bias: ThemeBias) -> None:
+        self.bias_group.blockSignals(True)
+        self.bias_buttons[bias].setChecked(True)
+        self.bias_group.blockSignals(False)
+
+    def _on_bias_changed(self, _button: QPushButton) -> None:
+        self._custom_role_by_index = None
+        if self._raw_result is not None:
+            self._refresh_modified_palette()
+
     def current_extraction_config(self) -> ExtractionConfig:
         return ExtractionConfig(
             num_colors=int(self.color_count_spin.value()),
             weights=self.ternary_picker.weights,
+            theme_bias=self.current_theme_bias(),
         )
 
     def current_modifier_config(self) -> ModifierConfig:
@@ -339,6 +391,7 @@ class MainWindow(QMainWindow):
 
         self.color_count_spin.setValue(preset.extraction.num_colors)
         self.ternary_picker.set_weights(preset.extraction.weights, emit_signal=False)
+        self.set_theme_bias(preset.extraction.theme_bias)
         self._set_modifier_sliders(preset.modifiers)
         self._locked_raw_colors.clear()
         self._custom_role_by_index = (
@@ -406,6 +459,7 @@ class MainWindow(QMainWindow):
         self.example_scene.clear()
         self.results_panel.clear()
         self.results_panel.set_theme_name(resolved.stem)
+        self.results_panel.set_default_export_dir(resolved.parent)
         self.extract_button.setEnabled(True)
         self.statusBar().showMessage(f"Loaded {resolved.name} ({img.width}×{img.height}) — click Extract")
         return True
@@ -437,7 +491,7 @@ class MainWindow(QMainWindow):
         if self._custom_role_by_index is not None and len(self._custom_role_by_index) == len(modified):
             assignment = build_theme_assignment(modified, self._custom_role_by_index)
         else:
-            assignment = assign_theme_roles(modified)
+            assignment = assign_theme_roles(modified, theme_bias=self.current_theme_bias())
 
         self._current_modified_colors = modified
         self._current_assignment = assignment
@@ -483,6 +537,7 @@ class MainWindow(QMainWindow):
     def reset_settings(self) -> None:
         self.color_count_spin.setValue(4)
         self.ternary_picker.set_weights(DistributionWeights.BALANCED, emit_signal=False)
+        self.set_theme_bias(ThemeBias.OFF)
         self._set_modifier_sliders(ModifierConfig())
         self._locked_raw_colors.clear()
         self._custom_role_by_index = None
@@ -495,5 +550,8 @@ class MainWindow(QMainWindow):
     def _on_color_copied(self, hex_code: str) -> None:
         self.statusBar().showMessage(f"Copied {hex_code} to clipboard", 3000)
 
-    def _on_palette_exported(self, _text: str, fmt: ExportFormat) -> None:
+    def _on_palette_copied(self, _text: str, fmt: ExportFormat) -> None:
         self.statusBar().showMessage(f"Copied palette as {fmt.value} to clipboard", 3000)
+
+    def _on_palette_exported(self, saved_path: str, fmt: ExportFormat) -> None:
+        self.statusBar().showMessage(f"Exported {fmt.value} to {Path(saved_path).name}", 3000)

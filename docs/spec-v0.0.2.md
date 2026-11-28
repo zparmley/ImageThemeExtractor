@@ -37,9 +37,18 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
 ## 4. Named, Role-Keyed Palette Exports
 
 - `ResultsPanelWidget` includes an editable **Theme Name** input (`theme_name_edit`) auto-filled from the loaded image's filename stem (`Path.stem`) or saved preset name, updating the `Example Scene` headline live.
+- **Copy** writes the formatted theme directly to the system clipboard, while **Export** opens a file-save dialog pre-populated with `<theme_name>.json` (JSON RGB/Hex), `<theme_name>.py` (Python RGB), or `<theme_name>.css` (CSS Variables).
 - `export_palette(colors, fmt, roles=..., theme_name=...)` in `core/exporters.py` wraps exported palettes under `theme_name` (defaulting to `"theme"` when blank) and keys inner entries by semantic role names in canonical `ROLE_ORDER` (`background`, `text`, `accent`, `surface`, `accent_2`, `muted`, `border`, `highlight`):
   - **JSON (RGB)**: `{ "<theme_name>": { "background": [R, G, B], ... } }`
   - **JSON (Hex)**: `{ "<theme_name>": { "background": "#RRGGBB", ... } }`
   - **Python (RGB)**: `{ "<theme_name>": { "background": (R, G, B), ... } }`
   - **CSS Variables**: `/* <theme_name> */\n:root { --color-background: #RRGGBB; ... }`
 - When `roles` is omitted (`None`), inner entries fall back to positional keys (`color_1`, `color_2`, ... and `--color-1`, `--color-2`, ...).
+
+## 5. Theme Mode Bias (Off / Light / Dark)
+
+- `ExtractionConfig` includes `theme_bias: ThemeBias` (`ThemeBias.OFF` default, `ThemeBias.LIGHT`, `ThemeBias.DARK`), persisted in `ThemePreset` JSON files (defaulting legacy files to `off`).
+- In `Extract Settings`, a three-way segmented **Bias** control (`Off`, `Light`, `Dark`) immediately refreshes `Example Scene` and role badges when toggled and biases subsequent extractions:
+  - **Off**: Unbiased extraction and contrast-driven `Background` selection (V 0.0.1/V 0.0.2 default).
+  - **Light**: Biases extraction toward light canvas/surface tones (while preserving a dark contrasting text swatch) and selects a calm bright swatch as `Background`.
+  - **Dark**: Biases extraction toward dark canvas/surface tones (while preserving a bright contrasting text swatch) and selects a calm dark swatch as `Background`.
