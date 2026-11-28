@@ -1,16 +1,12 @@
 """Unit tests for tri-axis palette extraction."""
 
-from pathlib import Path
-
 import numpy as np
 from PIL import Image
+from synthetic_data import make_synthetic_landscape
 
 from imagethemeextractor.core.color_space import oklab_distance, oklab_to_oklch, srgb_to_oklab
 from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import DistributionWeights, ExtractionConfig
-
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "development_assets"
-MOCKUP_IMAGE = ASSETS_DIR / "VeryRoughMockup.png"
 
 
 def _min_pairwise_oklab_dist(colors: list[tuple[int, int, int]]) -> float:
@@ -118,8 +114,8 @@ def test_gradient_mode_produces_tighter_hue_cohesion_than_disparate() -> None:
     assert _circular_hue_dispersion(grad_res.raw_colors) < _circular_hue_dispersion(disp_res.raw_colors)
 
 
-def test_real_mockup_image_across_corners_and_center() -> None:
-    assert MOCKUP_IMAGE.exists()
+def test_synthetic_landscape_across_corners_and_center() -> None:
+    img = make_synthetic_landscape()
     modes = [
         DistributionWeights(1.0, 0.0, 0.0),
         DistributionWeights(0.0, 1.0, 0.0),
@@ -127,7 +123,7 @@ def test_real_mockup_image_across_corners_and_center() -> None:
         DistributionWeights.BALANCED,
     ]
     for weights in modes:
-        res = extract_palette(MOCKUP_IMAGE, ExtractionConfig(num_colors=4, weights=weights))
+        res = extract_palette(img, ExtractionConfig(num_colors=4, weights=weights))
         assert len(res.raw_colors) == 4
         assert _min_pairwise_oklab_dist(res.raw_colors) > 0.04
 

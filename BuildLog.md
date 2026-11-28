@@ -11,16 +11,17 @@ interpret this file.
 ### Living Docs
 
 - [README.md](README.md) — Setup, usage, and test commands.
+- [LICENSE](LICENSE) — MIT License.
 - [docs/spec-v0.0.1.md](docs/spec-v0.0.1.md) — V 0.0.1 architecture, extraction model, OKLCH modifiers, role mapping, and export formats.
-- [docs/spec-v0.0.2.md](docs/spec-v0.0.2.md) — V 0.0.2 swatch locking, manual role swapping, and JSON preset persistence.
+- [docs/spec-v0.0.2.md](docs/spec-v0.0.2.md) — V 0.0.2 swatch locking, manual role swapping, JSON preset persistence, and named exports.
 
 ### Active Open Questions
 
-None open from V 0.0.2.
+None open.
 
 ### Next Steps
 
-- Run interactive manual QA on `uv run imagethemeextractor` with `test_photos/` to verify swatch locking, role swapping, and preset save/apply/delete flows.
+- Create GitHub remote, push `main`, and verify fresh clone setup via `uv sync` and `pytest`.
 - Evaluate V 0.0.3 enhancements: eyedropper color picking on `Image View`, drag-and-drop swatch reordering, or additional export formats (Tailwind/SCSS).
 
 ## 2026-11-25.0 Initial session
@@ -242,3 +243,33 @@ Added an editable `Theme Name` field in `ResultsPanelWidget` that auto-fills fro
 - `src/imagethemeextractor/ui/widgets/results_panel.py`, `example_scene.py`, `ui/main_window.py` — Added editable `Theme Name` field, auto-fill from image stem/preset, and live `Example Scene` title sync.
 - `tests/test_exporters.py`, `tests/test_ui_smoke.py` — Verified named exports and UI wiring.
 - `docs/spec-v0.0.2.md`, `README.md` — Documented named, role-keyed export structure.
+
+## 2026-11-28.0 Prepare repository for public GitHub release
+
+Author: antigravity/gemini-4
+Areas: git, tests, docs, licensing
+
+### Summary
+
+Prepared the repository for public GitHub release by rewriting git history to remove `BuildLogGuidelines.md`, `development_assets/`, `development_examples/`, and the legacy template heading in `BuildLog.md`. Added an MIT `LICENSE`, hardened `.gitignore`, and replaced all external test assets with deterministic synthetic generators.
+
+### Outcomes
+
+- Rewrote git history (`2ad1b87`, `12712ef`, `f36175f`) to purge `BuildLogGuidelines.md`, `development_assets/`, and `development_examples/` from all commits and garbage-collected unreachable objects.
+- Preserved `BuildLogGuidelines.md` locally on disk while adding it, cache directories, `.env*`, `.DS_Store`, and `test_photos/` to `.gitignore`.
+- Added MIT `LICENSE` (`Copyright (c) 2026 Zachary Parmley`).
+- Created `tests/synthetic_data.py` (`make_synthetic_landscape`, `make_synthetic_sunset`, `make_synthetic_reference_palettes`) and migrated `tests/test_extractor.py`, `tests/test_reference_benchmark.py`, and `tests/test_ui_smoke.py` to synthetic-only test data.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (37 passed, 0 failed); git history audit confirms zero remaining blobs or references to deleted assets or the legacy template heading.
+
+### Decisions
+
+- **D-014**: Purge `BuildLogGuidelines.md`, `development_assets/`, and `development_examples/` from git history and replace external test assets with deterministic synthetic generators (`tests/synthetic_data.py`) — Removes uncleared reference datasets and private project references prior to public release while keeping local guidelines intact and gitignored. (Supersedes D-007)
+- **D-015**: Release under the MIT License (`LICENSE`) and harden `.gitignore` for Python/macOS caches and `.env` files — Provides standard open-source licensing and protects against accidental local artifact commits.
+
+### Changelog
+
+- `.gitignore` — Hardened rules and ignored local `BuildLogGuidelines.md` and `test_photos/`.
+- `LICENSE` — Added MIT License.
+- `tests/synthetic_data.py` — Added deterministic synthetic image and OKLCH palette generators.
+- `tests/test_extractor.py`, `tests/test_reference_benchmark.py`, `tests/test_ui_smoke.py` — Replaced external asset paths with synthetic test helpers.
+- `docs/spec-v0.0.1.md`, `README.md` — Updated benchmark and license documentation.

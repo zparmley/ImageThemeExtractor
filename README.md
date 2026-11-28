@@ -35,3 +35,7 @@ QT_QPA_PLATFORM=offscreen uv run pytest -v
 - [V 0.0.1 Specification](docs/spec-v0.0.1.md)
 - [V 0.0.2 Specification](docs/spec-v0.0.2.md)
 - [Build Log](BuildLog.md)
+
+## License
+
+Released under the [MIT License](LICENSE).
