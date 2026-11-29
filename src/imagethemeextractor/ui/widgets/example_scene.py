@@ -1,12 +1,14 @@
-"""Progressive miniature themed UI scene demonstrating 2..8 extracted colors."""
+"""Progressive miniature themed UI scene demonstrating 2..16 extracted colors."""
 
 from __future__ import annotations
 
 from typing import Sequence
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -24,8 +26,16 @@ def _css_rgb(rgb: RGB) -> str:
     return f"rgb({rgb[0]}, {rgb[1]}, {rgb[2]})"
 
 
+def _apply_pill_style(label: QLabel, bg: RGB) -> None:
+    fg = contrasting_bw(bg)
+    label.setStyleSheet(
+        f"background-color: {_css_rgb(bg)}; color: {_css_rgb(fg)}; "
+        f"border-radius: 9px; padding: 2px 8px; font-size: 9.5px; font-weight: 700; border: none;"
+    )
+
+
 class ExampleSceneWidget(QWidget):
-    """Live themed preview card adapting its visual hierarchy to 2..8 colors."""
+    """Live themed preview card adapting its visual hierarchy to 2..16 colors."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -48,16 +58,22 @@ class ExampleSceneWidget(QWidget):
         self._empty_label.setWordWrap(True)
         canvas_layout.addWidget(self._empty_label)
 
-        # Elevated card surface (used directly from 2..8; styled as surface when >= 4)
+        # Elevated card surface (used directly from 2..16; styled as surface when >= 4)
         self._card = QFrame()
         self._card.setObjectName("sceneCard")
+        self._card_shadow = QGraphicsDropShadowEffect(self._card)
+        self._card_shadow.setBlurRadius(16)
+        self._card_shadow.setOffset(0, 4)
+        self._card_shadow.setEnabled(False)
+        self._card.setGraphicsEffect(self._card_shadow)
+
         card_layout = QVBoxLayout(self._card)
         card_layout.setContentsMargins(14, 12, 14, 12)
-        card_layout.setSpacing(8)
+        card_layout.setSpacing(7)
 
-        # Top row: Secondary pill badge (5+) & Highlight accent strip (8)
+        # Top row: Accent 2 (5+), Highlight (8+), Accent 3 (9+), Accent 4 (13+)
         top_row = QHBoxLayout()
-        top_row.setSpacing(8)
+        top_row.setSpacing(6)
         self._badge = QLabel("FEATURED THEME")
         self._badge.setObjectName("sceneBadge")
         top_row.addWidget(self._badge)
@@ -65,6 +81,15 @@ class ExampleSceneWidget(QWidget):
         self._highlight_chip = QLabel("HIGHLIGHT")
         self._highlight_chip.setObjectName("sceneHighlightChip")
         top_row.addWidget(self._highlight_chip)
+
+        self._accent3_chip = QLabel("ACCENT 3")
+        self._accent3_chip.setObjectName("sceneAccent3Chip")
+        top_row.addWidget(self._accent3_chip)
+
+        self._accent4_chip = QLabel("ACCENT 4")
+        self._accent4_chip.setObjectName("sceneAccent4Chip")
+        top_row.addWidget(self._accent4_chip)
+
         top_row.addStretch(1)
         card_layout.addLayout(top_row)
 
@@ -77,7 +102,7 @@ class ExampleSceneWidget(QWidget):
         self._muted_meta.setObjectName("sceneMutedMeta")
         card_layout.addWidget(self._muted_meta)
 
-        # Divider line (7+)
+        # Divider line (7+, styled with Divider role at 11+)
         self._divider = QFrame()
         self._divider.setFixedHeight(2)
         self._divider.setObjectName("sceneDivider")
@@ -91,7 +116,37 @@ class ExampleSceneWidget(QWidget):
         self._body.setObjectName("sceneBody")
         card_layout.addWidget(self._body)
 
-        # Action row: Primary CTA button (3+) + mini highlight bars (8)
+        # Nested inner panel (10+ Surface 2, 14+ Surface 3 tile, 15+ Muted 2, 16+ Border 2)
+        self._inner_panel = QFrame()
+        self._inner_panel.setObjectName("sceneInnerPanel")
+        inner_layout = QHBoxLayout(self._inner_panel)
+        inner_layout.setContentsMargins(8, 6, 8, 6)
+        inner_layout.setSpacing(8)
+
+        inner_text_col = QVBoxLayout()
+        inner_text_col.setSpacing(1)
+        self._inner_title = QLabel("Elevated Panel")
+        self._inner_title.setObjectName("sceneInnerTitle")
+        inner_text_col.addWidget(self._inner_title)
+
+        self._inner_caption = QLabel("Subtle caption · Secondary muted")
+        self._inner_caption.setObjectName("sceneInnerCaption")
+        inner_text_col.addWidget(self._inner_caption)
+        inner_layout.addLayout(inner_text_col, stretch=1)
+
+        self._surface3_tile = QLabel("SURFACE 3")
+        self._surface3_tile.setObjectName("sceneSurface3Tile")
+        self._surface3_tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        inner_layout.addWidget(self._surface3_tile)
+        card_layout.addWidget(self._inner_panel)
+
+        # Secondary divider between inner panel and action row (11+)
+        self._action_divider = QFrame()
+        self._action_divider.setFixedHeight(1)
+        self._action_divider.setObjectName("sceneActionDivider")
+        card_layout.addWidget(self._action_divider)
+
+        # Action row: Primary CTA button (3+) + mini palette bars (8+: 4 bars, 9+: 5, 13+: 6)
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
         self._cta_btn = QPushButton("Explore Theme")
@@ -104,7 +159,7 @@ class ExampleSceneWidget(QWidget):
         self._mini_bars: list[QFrame] = []
         bars_layout = QHBoxLayout()
         bars_layout.setSpacing(4)
-        for _ in range(4):
+        for _ in range(6):
             bar = QFrame()
             bar.setFixedSize(10, 18)
             bars_layout.addWidget(bar)
@@ -130,6 +185,13 @@ class ExampleSceneWidget(QWidget):
         self._assignment = None
         self._empty_label.show()
         self._card.hide()
+        self._accent3_chip.hide()
+        self._accent4_chip.hide()
+        self._inner_panel.hide()
+        self._inner_caption.hide()
+        self._surface3_tile.hide()
+        self._action_divider.hide()
+        self._card_shadow.setEnabled(False)
         self._canvas.setStyleSheet(
             "QFrame#sceneCanvas { background-color: rgb(242, 244, 247); border: 1px solid rgb(210, 214, 222); border-radius: 6px; }"
         )
@@ -167,6 +229,13 @@ class ExampleSceneWidget(QWidget):
             f"QFrame#sceneCard {{ background-color: {_css_rgb(surface)}; border: {card_border}; border-radius: 8px; }}"
         )
 
+        # Card drop shadow (12+ Shadow)
+        if n >= 12 and assignment.shadow is not None:
+            self._card_shadow.setColor(QColor(*assignment.shadow))
+            self._card_shadow.setEnabled(True)
+        else:
+            self._card_shadow.setEnabled(False)
+
         # Headline + Body (2+)
         self._headline.setStyleSheet(
             f"color: {_css_rgb(text)}; font-size: 15px; font-weight: 700; background: transparent; border: none;"
@@ -189,13 +258,8 @@ class ExampleSceneWidget(QWidget):
 
         # Secondary Accent Pill Badge (5+)
         if n >= 5 and assignment.accent_secondary is not None:
-            acc2 = assignment.accent_secondary
-            acc2_fg = contrasting_bw(acc2)
             self._badge.show()
-            self._badge.setStyleSheet(
-                f"background-color: {_css_rgb(acc2)}; color: {_css_rgb(acc2_fg)}; "
-                f"border-radius: 9px; padding: 2px 8px; font-size: 9.5px; font-weight: 700; border: none;"
-            )
+            _apply_pill_style(self._badge, assignment.accent_secondary)
         else:
             self._badge.hide()
 
@@ -208,33 +272,104 @@ class ExampleSceneWidget(QWidget):
         else:
             self._muted_meta.hide()
 
-        # Divider (7+)
-        if n >= 7 and border_col is not None:
+        # Divider (7..10 uses Border; 11+ uses dedicated Divider role on both 1px rules)
+        if n >= 11 and assignment.divider is not None:
+            div_css = f"background-color: {_css_rgb(assignment.divider)}; border: none;"
+            self._divider.setFixedHeight(1)
+            self._divider.show()
+            self._divider.setStyleSheet(div_css)
+            self._action_divider.show()
+            self._action_divider.setStyleSheet(div_css)
+        elif n >= 7 and border_col is not None:
+            self._divider.setFixedHeight(2)
             self._divider.show()
             self._divider.setStyleSheet(f"background-color: {_css_rgb(border_col)}; border: none;")
+            self._action_divider.hide()
         else:
             self._divider.hide()
+            self._action_divider.hide()
 
-        # Highlight chip + mini palette bar strip (8)
+        # Highlight chip (8+)
         if n >= 8 and assignment.highlight is not None:
             hl = assignment.highlight
-            hl_fg = contrasting_bw(hl)
             self._highlight_chip.show()
             self._highlight_chip.setText(rgb_to_hex(hl))
-            self._highlight_chip.setStyleSheet(
-                f"background-color: {_css_rgb(hl)}; color: {_css_rgb(hl_fg)}; "
-                f"border-radius: 9px; padding: 2px 8px; font-size: 9.5px; font-weight: 700; border: none;"
-            )
-            bar_colors = [
-                assignment.accent or text,
-                assignment.accent_secondary or text,
-                hl,
-                border_col or text,
-            ]
-            for bar, col in zip(self._mini_bars, bar_colors):
-                bar.show()
-                bar.setStyleSheet(f"background-color: {_css_rgb(col)}; border-radius: 3px; border: none;")
+            _apply_pill_style(self._highlight_chip, hl)
         else:
             self._highlight_chip.hide()
+
+        # Accent 3 chip (9+)
+        if n >= 9 and assignment.accent_tertiary is not None:
+            self._accent3_chip.show()
+            _apply_pill_style(self._accent3_chip, assignment.accent_tertiary)
+        else:
+            self._accent3_chip.hide()
+
+        # Accent 4 chip (13+)
+        if n >= 13 and assignment.accent_quaternary is not None:
+            self._accent4_chip.show()
+            _apply_pill_style(self._accent4_chip, assignment.accent_quaternary)
+        else:
+            self._accent4_chip.hide()
+
+        # Inner nested panel (10+ Surface 2, 14+ Surface 3, 15+ Muted 2, 16+ Border 2)
+        if n >= 10 and assignment.surface_secondary is not None:
+            if n >= 16 and assignment.border_secondary is not None:
+                inner_border = f"1.5px solid {_css_rgb(assignment.border_secondary)}"
+            else:
+                inner_border = "1px solid rgba(128, 128, 128, 0.22)"
+            self._inner_panel.show()
+            self._inner_panel.setStyleSheet(
+                f"QFrame#sceneInnerPanel {{ background-color: {_css_rgb(assignment.surface_secondary)}; "
+                f"border: {inner_border}; border-radius: 6px; }}"
+            )
+            self._inner_title.setStyleSheet(
+                f"color: {_css_rgb(text)}; font-size: 11px; font-weight: 600; background: transparent; border: none;"
+            )
+            if n >= 15 and assignment.muted_secondary is not None:
+                self._inner_caption.show()
+                self._inner_caption.setStyleSheet(
+                    f"color: {_css_rgb(assignment.muted_secondary)}; font-size: 9.5px; background: transparent; border: none;"
+                )
+            else:
+                self._inner_caption.hide()
+
+            if n >= 14 and assignment.surface_tertiary is not None:
+                s3 = assignment.surface_tertiary
+                s3_fg = contrasting_bw(s3)
+                s3_border = (
+                    f"1px solid {_css_rgb(assignment.border_secondary)}"
+                    if n >= 16 and assignment.border_secondary is not None
+                    else "1px solid rgba(128, 128, 128, 0.22)"
+                )
+                self._surface3_tile.show()
+                self._surface3_tile.setStyleSheet(
+                    f"background-color: {_css_rgb(s3)}; color: {_css_rgb(s3_fg)}; "
+                    f"border: {s3_border}; border-radius: 4px; padding: 3px 7px; font-size: 9px; font-weight: 700;"
+                )
+            else:
+                self._surface3_tile.hide()
+        else:
+            self._inner_panel.hide()
+            self._inner_caption.hide()
+            self._surface3_tile.hide()
+
+        # Mini palette bars (8+: 4 bars, 9+: 5th bar Accent 3, 13+: 6th bar Accent 4)
+        if n >= 8 and assignment.highlight is not None:
+            bar_specs: list[RGB | None] = [
+                assignment.accent or text,
+                assignment.accent_secondary or text,
+                assignment.highlight,
+                border_col or text,
+                assignment.accent_tertiary if n >= 9 else None,
+                assignment.accent_quaternary if n >= 13 else None,
+            ]
+            for bar, col in zip(self._mini_bars, bar_specs):
+                if col is not None:
+                    bar.show()
+                    bar.setStyleSheet(f"background-color: {_css_rgb(col)}; border-radius: 3px; border: none;")
+                else:
+                    bar.hide()
+        else:
             for bar in self._mini_bars:
                 bar.hide()

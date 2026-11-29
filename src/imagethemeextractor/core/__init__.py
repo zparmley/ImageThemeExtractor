@@ -24,6 +24,8 @@ from imagethemeextractor.core.exporters import (
 )
 from imagethemeextractor.core.extractor import extract_palette, load_image_pixels
 from imagethemeextractor.core.models import (
+    MAX_COLORS,
+    MIN_COLORS,
     RGB,
     DistributionWeights,
     ExtractionConfig,
@@ -47,6 +49,8 @@ __all__ = [
     "DistributionWeights",
     "ExportFormat",
     "ExtractionConfig",
+    "MAX_COLORS",
+    "MIN_COLORS",
     "ModifierConfig",
     "PaletteResult",
     "PresetStore",

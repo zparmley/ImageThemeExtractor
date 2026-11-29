@@ -15,8 +15,8 @@ from synthetic_data import make_synthetic_landscape
 
 from imagethemeextractor.core.color_space import relative_luminance
 from imagethemeextractor.core.exporters import ExportFormat, export_palette, role_to_key
-from imagethemeextractor.core.models import DistributionWeights, ThemeBias
-from imagethemeextractor.core.theme_roles import assign_theme_roles
+from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, DistributionWeights, ThemeBias
+from imagethemeextractor.core.theme_roles import ROLE_ORDER, assign_theme_roles
 from imagethemeextractor.ui.main_window import MainWindow
 from imagethemeextractor.ui.widgets.ternary_picker import (
     barycentric_to_xy,
@@ -96,8 +96,8 @@ def test_main_window_end_to_end_flow(
     assert len(modified_colors) == 4
     assert modified_colors != initial_colors
 
-    # Verify ExampleScene scales cleanly across 2..8 colors
-    sample_8 = [
+    # Verify ExampleScene scales cleanly across 2..16 colors
+    sample_16 = [
         (245, 246, 248),
         (22, 28, 36),
         (46, 108, 220),
@@ -106,11 +106,28 @@ def test_main_window_end_to_end_flow(
         (102, 112, 128),
         (185, 194, 206),
         (250, 204, 21),
+        (155, 58, 208),
+        (238, 240, 245),
+        (212, 216, 224),
+        (12, 15, 20),
+        (20, 175, 145),
+        (224, 229, 238),
+        (132, 142, 158),
+        (160, 170, 185),
     ]
-    for k in range(2, 9):
-        sub = sample_8[:k]
+    for k in range(MIN_COLORS, MAX_COLORS + 1):
+        sub = sample_16[:k]
         window.example_scene.set_palette(sub, assign_theme_roles(sub))
         assert window.example_scene.active_color_count == k
+        assert (not window.example_scene._accent3_chip.isHidden()) == (k >= 9)
+        assert (not window.example_scene._inner_panel.isHidden()) == (k >= 10)
+        assert (not window.example_scene._action_divider.isHidden()) == (k >= 11)
+        assert window.example_scene._card_shadow.isEnabled() == (k >= 12)
+        assert (not window.example_scene._accent4_chip.isHidden()) == (k >= 13)
+        assert (not window.example_scene._surface3_tile.isHidden()) == (k >= 14)
+        assert (not window.example_scene._inner_caption.isHidden()) == (k >= 15)
+        if k >= 16:
+            assert "1.5px solid rgb(" in window.example_scene._inner_panel.styleSheet()
 
     # Restore extracted unmodified palette and verify all 4 export formats to clipboard
     window.reset_button.click()
@@ -347,6 +364,65 @@ def test_main_window_export_file_dialog(
 
     win.close()
     win.deleteLater()
+    qapp.processEvents()
+
+
+def test_main_window_16_colors_end_to_end(
+    qapp: QApplication,
+    tmp_path: Path,
+    sample_image_path: Path,
+) -> None:
+    win = MainWindow(preset_dir=tmp_path)
+    assert (win.color_count_slider.minimum(), win.color_count_slider.maximum()) == (MIN_COLORS, MAX_COLORS)
+    assert (win.color_count_spin.minimum(), win.color_count_spin.maximum()) == (MIN_COLORS, MAX_COLORS)
+
+    assert win.load_image(sample_image_path)
+    win.color_count_spin.setValue(MAX_COLORS)
+    assert win.color_count_slider.value() == MAX_COLORS
+    win.extract_button.click()
+    qapp.processEvents()
+
+    assert len(win.results_panel.cards) == MAX_COLORS
+    assert win.example_scene.active_color_count == MAX_COLORS
+    assert win.results_panel.cards[0].role_combo.count() == MAX_COLORS
+    assert set(win.results_panel.current_roles) == set(ROLE_ORDER)
+
+    # Swap role on card 15 with card 0's role
+    role0 = win.results_panel.cards[0].role_combo.currentText()
+    role15 = win.results_panel.cards[15].role_combo.currentText()
+    win.results_panel.cards[15].role_combo.setCurrentText(role0)
+    qapp.processEvents()
+    assert win.results_panel.cards[15].role_combo.currentText() == role0
+    assert win.results_panel.cards[0].role_combo.currentText() == role15
+
+    # Clipboard JSON export contains all 16 normalized role keys
+    win.results_panel.export_combo.setCurrentIndex(0)
+    win.results_panel.copy_button.click()
+    qapp.processEvents()
+    exported = json.loads(QGuiApplication.clipboard().text())
+    expected_keys = {role_to_key(r) for r in ROLE_ORDER}
+    assert set(exported["alpine_kayak"].keys()) == expected_keys
+
+    # Preset save and reload at 16 colors
+    win.save_preset_by_name("Alpine 16")
+    win2 = MainWindow(preset_dir=tmp_path)
+    assert win2.apply_preset_by_name("Alpine 16")
+    qapp.processEvents()
+    assert win2.color_count_spin.value() == MAX_COLORS
+    assert len(win2.results_panel.cards) == MAX_COLORS
+    assert win2.results_panel.cards[15].role_combo.currentText() == role0
+
+    # Offscreen grab at 1080x720 succeeds cleanly with 16 cards + ExampleScene effects
+    win.show()
+    qapp.processEvents()
+    pixmap = win.grab()
+    assert not pixmap.isNull()
+    assert pixmap.width() >= 1080 and pixmap.height() >= 720
+
+    win.close()
+    win2.close()
+    win.deleteLater()
+    win2.deleteLater()
     qapp.processEvents()
 
 

@@ -6,7 +6,7 @@ from synthetic_data import make_synthetic_landscape, make_synthetic_sunset
 
 from imagethemeextractor.core.color_space import oklab_distance, oklab_to_oklch, relative_luminance, srgb_to_oklab
 from imagethemeextractor.core.extractor import extract_palette
-from imagethemeextractor.core.models import DistributionWeights, ExtractionConfig, ThemeBias
+from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, DistributionWeights, ExtractionConfig, ThemeBias
 from imagethemeextractor.core.theme_roles import assign_theme_roles
 
 
@@ -54,8 +54,8 @@ def _make_multihue_gradient_image() -> Image.Image:
 
 
 def test_exact_color_counts_and_determinism() -> None:
-    img = _make_4_region_image()
-    for k in range(2, 9):
+    img = make_synthetic_landscape()
+    for k in range(MIN_COLORS, MAX_COLORS + 1):
         res1 = extract_palette(img, ExtractionConfig(num_colors=k, seed=42))
         res2 = extract_palette(img, ExtractionConfig(num_colors=k, seed=42))
         assert len(res1.raw_colors) == k
@@ -65,15 +65,19 @@ def test_exact_color_counts_and_determinism() -> None:
 
 def test_degenerate_solid_and_two_color_images() -> None:
     solid = Image.new("RGB", (64, 64), (70, 130, 180))
-    res_solid = extract_palette(solid, ExtractionConfig(num_colors=5))
-    assert len(res_solid.raw_colors) == 5
+    for k in (5, MAX_COLORS):
+        res_solid = extract_palette(solid, ExtractionConfig(num_colors=k))
+        assert len(res_solid.raw_colors) == k
+        assert len(set(res_solid.raw_colors)) == k
 
     arr = np.zeros((64, 64, 3), dtype=np.uint8)
     arr[:32, :] = [20, 40, 80]
     arr[32:, :] = [220, 200, 160]
     two_col = Image.fromarray(arr, mode="RGB")
-    res_two = extract_palette(two_col, ExtractionConfig(num_colors=6))
-    assert len(res_two.raw_colors) == 6
+    for k in (6, MAX_COLORS):
+        res_two = extract_palette(two_col, ExtractionConfig(num_colors=k))
+        assert len(res_two.raw_colors) == k
+        assert len(set(res_two.raw_colors)) == k
 
 
 def test_dominant_vs_disparate_on_synthetic_regions() -> None:
@@ -180,3 +184,32 @@ def test_theme_bias_shifts_extraction_and_background_lightness() -> None:
         light_bg = assign_theme_roles(light_res.raw_colors, theme_bias=ThemeBias.LIGHT).background
         dark_bg = assign_theme_roles(dark_res.raw_colors, theme_bias=ThemeBias.DARK).background
         assert relative_luminance(light_bg) > relative_luminance(dark_bg)
+
+
+def test_extract_16_colors_modes_bias_and_locks() -> None:
+    img = make_synthetic_landscape()
+    modes = [
+        DistributionWeights(1.0, 0.0, 0.0),
+        DistributionWeights(0.0, 1.0, 0.0),
+        DistributionWeights(0.0, 0.0, 1.0),
+        DistributionWeights.BALANCED,
+    ]
+    for weights in modes:
+        res = extract_palette(img, ExtractionConfig(num_colors=MAX_COLORS, weights=weights))
+        assert len(res.raw_colors) == MAX_COLORS
+        assert len(set(res.raw_colors)) == MAX_COLORS
+
+    light_16 = extract_palette(img, ExtractionConfig(num_colors=MAX_COLORS, theme_bias=ThemeBias.LIGHT))
+    dark_16 = extract_palette(img, ExtractionConfig(num_colors=MAX_COLORS, theme_bias=ThemeBias.DARK))
+    assert relative_luminance(
+        assign_theme_roles(light_16.raw_colors, theme_bias=ThemeBias.LIGHT).background
+    ) > relative_luminance(
+        assign_theme_roles(dark_16.raw_colors, theme_bias=ThemeBias.DARK).background
+    )
+
+    pinned = {0: (12, 34, 56), 15: (240, 180, 20)}
+    locked_res = extract_palette(img, ExtractionConfig(num_colors=MAX_COLORS), locked_colors=pinned)
+    assert len(locked_res.raw_colors) == MAX_COLORS
+    assert locked_res.raw_colors[0] == (12, 34, 56)
+    assert locked_res.raw_colors[15] == (240, 180, 20)
+    assert len(set(locked_res.raw_colors)) == MAX_COLORS

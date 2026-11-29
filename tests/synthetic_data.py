@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from imagethemeextractor.core.color_space import oklch_to_srgb_gamut_mapped
-from imagethemeextractor.core.models import RGB
+from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, RGB
 
 
 def make_synthetic_landscape(width: int = 240, height: int = 160, seed: int = 7) -> Image.Image:
@@ -86,9 +86,9 @@ def make_synthetic_sunset(width: int = 200, height: int = 140, seed: int = 11) -
 
 
 def make_synthetic_reference_palettes(k: int, count: int = 24) -> list[list[RGB]]:
-    """Generate deterministic synthetic OKLCH palettes of size `k` in 2..8."""
-    if not (2 <= k <= 8):
-        raise ValueError(f"k must be between 2 and 8, got {k}")
+    """Generate deterministic synthetic OKLCH palettes of size `k` in 2..16."""
+    if not (MIN_COLORS <= k <= MAX_COLORS):
+        raise ValueError(f"k must be between {MIN_COLORS} and {MAX_COLORS}, got {k}")
 
     rng = np.random.default_rng(1000 + k)
     palettes: list[list[RGB]] = []

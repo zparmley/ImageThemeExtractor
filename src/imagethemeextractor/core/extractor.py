@@ -121,9 +121,22 @@ def _pad_palette_colors(colors: list[RGB], prominences: list[float], target_coun
         offset = 0.14 * ((step + 1) // 2) * (1 if step % 2 == 1 else -1)
         candidate_l = max(0.08, min(0.92, L0 + offset))
         candidate = oklch_to_srgb_gamut_mapped(candidate_l, C0, H0)
-        if candidate in existing and step < 12:
-            candidate_l = max(0.05, min(0.95, 0.15 + 0.7 * (len(padded_colors) / max(1, target_count - 1))))
+        if candidate in existing:
+            candidate_l = max(
+                0.06,
+                min(0.94, 0.06 + 0.88 * (len(padded_colors) / max(1, target_count - 1))),
+            )
             candidate = oklch_to_srgb_gamut_mapped(candidate_l, max(0.02, C0), H0)
+        if candidate in existing:
+            # Deterministic fallback sweep across lightness and subtle hue/chroma offsets
+            for probe in range(1, 64):
+                probe_l = 0.04 + 0.92 * ((probe * 7 % 29) / 28.0)
+                probe_c = max(0.015, C0 + 0.02 * (probe // 29))
+                probe_h = H0 + 0.35 * (probe // 10)
+                probe_rgb = oklch_to_srgb_gamut_mapped(probe_l, probe_c, probe_h)
+                if probe_rgb not in existing:
+                    candidate = probe_rgb
+                    break
         existing.add(candidate)
         padded_colors.append(candidate)
         padded_prom.append(0.0)
@@ -157,7 +170,7 @@ def extract_palette(
     w_disp = weights_cfg.disparate
     w_grad = weights_cfg.gradient
 
-    m_clusters = max(28, config.num_colors * 6)
+    m_clusters = min(64, max(28, config.num_colors * 6))
     centers_lab, cluster_weights = _kmeans_oklab(pixels_lab, k_clusters=m_clusters, seed=config.seed)
 
     # Convert candidate centers to sRGB and deduplicate identical quantized colors

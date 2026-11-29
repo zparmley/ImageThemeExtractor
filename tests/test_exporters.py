@@ -15,6 +15,7 @@ from imagethemeextractor.core.exporters import (
     role_to_css_var,
     role_to_key,
 )
+from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
 SAMPLE = [(18, 52, 86), (255, 183, 3), (241, 250, 238), (22, 30, 42), (90, 140, 200)]
 ROLES_SHUFFLED = ["Accent", "Text", "Background", "Surface", "Accent 2"]
@@ -113,3 +114,47 @@ def test_export_filenames_extensions_and_filters() -> None:
     assert default_export_filename("  ", ExportFormat.JSON_HEX) == "theme.json"
     assert default_export_filename("a/b:c*", ExportFormat.PYTHON_RGB) == "a_b_c_.py"
     assert default_export_filename("my_theme.json", ExportFormat.JSON_RGB) == "my_theme.json"
+
+
+def test_export_all_16_roles_canonical_order_and_keys() -> None:
+    colors_16 = [(i * 15, (i * 23) % 256, (255 - i * 13) % 256) for i in range(16)]
+    reversed_roles = list(reversed(ROLE_ORDER))
+    expected_keys = [
+        "background",
+        "text",
+        "accent",
+        "surface",
+        "accent_2",
+        "muted",
+        "border",
+        "highlight",
+        "accent_3",
+        "surface_2",
+        "divider",
+        "shadow",
+        "accent_4",
+        "surface_3",
+        "muted_2",
+        "border_2",
+    ]
+    expected_vars = [f"--color-{k.replace('_', '-')}" for k in expected_keys]
+
+    assert [role_to_key(r) for r in ROLE_ORDER] == expected_keys
+    assert [role_to_css_var(r) for r in ROLE_ORDER] == expected_vars
+
+    json_rgb = json.loads(export_palette(colors_16, ExportFormat.JSON_RGB, roles=reversed_roles, theme_name="Full16"))
+    assert list(json_rgb["Full16"].keys()) == expected_keys
+    assert json_rgb["Full16"]["border_2"] == list(colors_16[0])
+
+    json_hex = json.loads(export_palette(colors_16, ExportFormat.JSON_HEX, roles=reversed_roles, theme_name="Full16"))
+    assert list(json_hex["Full16"].keys()) == expected_keys
+
+    py_rgb = ast.literal_eval(
+        export_palette(colors_16, ExportFormat.PYTHON_RGB, roles=reversed_roles, theme_name="Full16")
+    )
+    assert list(py_rgb["Full16"].keys()) == expected_keys
+    assert py_rgb["Full16"]["background"] == colors_16[15]
+
+    css_out = export_palette(colors_16, ExportFormat.CSS_VARS, roles=reversed_roles, theme_name="Full16")
+    css_vars_found = re.findall(r"(--color-[a-z0-9-]+):", css_out)
+    assert css_vars_found == expected_vars
