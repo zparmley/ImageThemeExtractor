@@ -29,7 +29,7 @@ from imagethemeextractor.core.exporters import (
     export_file_filter,
     export_palette,
 )
-from imagethemeextractor.core.models import RGB, ThemeAssignment
+from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, RGB, ThemeAssignment
 from imagethemeextractor.core.theme_roles import active_roles_for_count
 
 
@@ -310,7 +310,7 @@ class ResultsPanelWidget(QWidget):
         self._roles = list(roles)
         available_roles = (
             active_roles_for_count(len(self._colors))
-            if assignment is not None and 2 <= len(self._colors) <= 8
+            if assignment is not None and MIN_COLORS <= len(self._colors) <= MAX_COLORS
             else ()
         )
         locked_set = locked_indices or set()

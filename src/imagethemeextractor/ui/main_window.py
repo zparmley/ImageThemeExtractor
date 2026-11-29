@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
 from imagethemeextractor.core.exporters import ExportFormat
 from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import (
+    MAX_COLORS,
+    MIN_COLORS,
     RGB,
     DistributionWeights,
     ExtractionConfig,
@@ -155,16 +157,16 @@ class MainWindow(QMainWindow):
         controls_col = QVBoxLayout()
         controls_col.setSpacing(6)
 
-        # Number of colors [2..8]
+        # Number of colors [2..16]
         count_row = QHBoxLayout()
         count_row.setSpacing(6)
         count_lbl = QLabel("Colors")
         count_lbl.setMinimumWidth(68)
         self.color_count_slider = QSlider(Qt.Orientation.Horizontal)
-        self.color_count_slider.setRange(2, 8)
+        self.color_count_slider.setRange(MIN_COLORS, MAX_COLORS)
         self.color_count_slider.setValue(4)
         self.color_count_spin = QSpinBox()
-        self.color_count_spin.setRange(2, 8)
+        self.color_count_spin.setRange(MIN_COLORS, MAX_COLORS)
         self.color_count_spin.setValue(4)
         self.color_count_slider.valueChanged.connect(self.color_count_spin.setValue)
         self.color_count_spin.valueChanged.connect(self.color_count_slider.setValue)
