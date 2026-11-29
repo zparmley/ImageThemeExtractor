@@ -12,7 +12,7 @@ from imagethemeextractor.core.color_space import (
     srgb_to_oklab,
     wcag_contrast_ratio,
 )
-from imagethemeextractor.core.models import RGB, ThemeAssignment, ThemeBias
+from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, RGB, ThemeAssignment, ThemeBias
 
 ROLE_ORDER: tuple[str, ...] = (
     "Background",
@@ -23,13 +23,23 @@ ROLE_ORDER: tuple[str, ...] = (
     "Muted",
     "Border",
     "Highlight",
+    "Accent 3",
+    "Surface 2",
+    "Divider",
+    "Shadow",
+    "Accent 4",
+    "Surface 3",
+    "Muted 2",
+    "Border 2",
 )
+if len(ROLE_ORDER) != MAX_COLORS:
+    raise RuntimeError(f"ROLE_ORDER length ({len(ROLE_ORDER)}) must match MAX_COLORS ({MAX_COLORS})")
 
 
 def active_roles_for_count(count: int) -> tuple[str, ...]:
-    """Return the active semantic roles for a palette size of 2..8."""
-    if not (2 <= count <= 8):
-        raise ValueError(f"Expected between 2 and 8 colors, got {count}")
+    """Return the active semantic roles for a palette size of 2..16."""
+    if not (MIN_COLORS <= count <= MAX_COLORS):
+        raise ValueError(f"Expected between {MIN_COLORS} and {MAX_COLORS} colors, got {count}")
     return ROLE_ORDER[:count]
 
 
@@ -60,6 +70,14 @@ def build_theme_assignment(colors: Sequence[RGB], role_by_index: Sequence[str]) 
         highlight=_color_for("Highlight"),
         index_by_role=index_by_role,
         role_by_index=roles_list,
+        accent_tertiary=_color_for("Accent 3"),
+        surface_secondary=_color_for("Surface 2"),
+        divider=_color_for("Divider"),
+        shadow=_color_for("Shadow"),
+        accent_quaternary=_color_for("Accent 4"),
+        surface_tertiary=_color_for("Surface 3"),
+        muted_secondary=_color_for("Muted 2"),
+        border_secondary=_color_for("Border 2"),
     )
 
 
@@ -91,10 +109,10 @@ def assign_theme_roles(
     colors: Sequence[RGB],
     theme_bias: ThemeBias = ThemeBias.OFF,
 ) -> ThemeAssignment:
-    """Assign semantic UI roles deterministically for 2..8 colors."""
+    """Assign semantic UI roles deterministically for 2..16 colors."""
     n = len(colors)
-    if not (2 <= n <= 8):
-        raise ValueError(f"Expected between 2 and 8 colors, got {n}")
+    if not (MIN_COLORS <= n <= MAX_COLORS):
+        raise ValueError(f"Expected between {MIN_COLORS} and {MAX_COLORS} colors, got {n}")
 
     lab = srgb_to_oklab(np.array(colors, dtype=np.uint8))
     lch = oklab_to_oklch(lab)
@@ -204,22 +222,91 @@ def assign_theme_roles(
     else:
         border_idx = None
 
-    # 8. Highlight: final remaining color
+    # 8. Highlight: high chroma & luminous remaining color (sole color when n == 8)
     if remaining:
-        highlight_idx = remaining[0]
+        highlight_idx = max(
+            remaining,
+            key=lambda i: (float(C_vals[i]) * (0.5 + float(L_vals[i])) + 0.1 * float(L_vals[i]), -i),
+        )
         _claim("Highlight", highlight_idx)
-    else:
-        highlight_idx = None
 
-    return ThemeAssignment(
-        background=colors[bg_idx],
-        text=colors[text_idx],
-        accent=colors[accent_idx] if accent_idx is not None else None,
-        surface=colors[surface_idx] if surface_idx is not None else None,
-        accent_secondary=colors[accent2_idx] if accent2_idx is not None else None,
-        muted_text=colors[muted_idx] if muted_idx is not None else None,
-        border=colors[border_idx] if border_idx is not None else None,
-        highlight=colors[highlight_idx] if highlight_idx is not None else None,
-        index_by_role=index_by_role,
-        role_by_index=role_by_index,
-    )
+    accent_indices = [i for i in (accent_idx, accent2_idx) if i is not None]
+
+    def _claim_furthest_accent(role: str) -> None:
+        if not remaining or not accent_indices:
+            return
+        idx = max(
+            remaining,
+            key=lambda i: (
+                min(oklab_distance(lab[i], lab[a]) for a in accent_indices) + 0.8 * float(C_vals[i]),
+                -i,
+            ),
+        )
+        _claim(role, idx)
+        accent_indices.append(idx)
+
+    def _claim_surface_tier(role: str) -> None:
+        if not remaining:
+            return
+        idx = min(
+            remaining,
+            key=lambda i: (abs(float(L_vals[i]) - float(L_vals[bg_idx])), float(C_vals[i]), i),
+        )
+        _claim(role, idx)
+
+    # 9. Accent 3: tertiary accent furthest perceptually from prior accents + chroma bonus
+    _claim_furthest_accent("Accent 3")
+
+    # 10. Surface 2: next-closest lightness to Background for nested elevated surfaces
+    _claim_surface_tier("Surface 2")
+
+    # 11. Divider: subtle separator with low contrast against Surface/Background (~1.5 WCAG)
+    if remaining:
+        ref_surface_rgb = colors[surface_idx] if surface_idx is not None else colors[bg_idx]
+        divider_idx = min(
+            remaining,
+            key=lambda i: (
+                abs(wcag_contrast_ratio(colors[i], ref_surface_rgb) - 1.5),
+                float(C_vals[i]),
+                i,
+            ),
+        )
+        _claim("Divider", divider_idx)
+
+    # 12. Shadow: deepest tone (or lightest under Dark bias so elevation remains visible)
+    if remaining:
+        if theme_bias is ThemeBias.DARK:
+            shadow_idx = max(
+                remaining,
+                key=lambda i: (float(L_vals[i]) - 0.5 * float(C_vals[i]), -i),
+            )
+        else:
+            shadow_idx = min(
+                remaining,
+                key=lambda i: (float(L_vals[i]) + 0.5 * float(C_vals[i]), i),
+            )
+        _claim("Shadow", shadow_idx)
+
+    # 13. Accent 4: quaternary accent furthest from prior accents + chroma bonus
+    _claim_furthest_accent("Accent 4")
+
+    # 14. Surface 3: third surface elevation tier near Background lightness
+    _claim_surface_tier("Surface 3")
+
+    # 15. Muted 2: secondary muted tone targeting subtle ~2.4 contrast against Background
+    if remaining:
+        muted2_idx = min(
+            remaining,
+            key=lambda i: (
+                abs(wcag_contrast_ratio(colors[i], colors[bg_idx]) - 2.4),
+                float(C_vals[i]),
+                i,
+            ),
+        )
+        _claim("Muted 2", muted2_idx)
+
+    # 16. Border 2: final remaining color for secondary borders
+    if remaining:
+        _claim("Border 2", remaining[0])
+
+    return build_theme_assignment(colors, role_by_index)

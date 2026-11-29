@@ -8,6 +8,9 @@ from typing import ClassVar
 
 RGB = tuple[int, int, int]
 
+MIN_COLORS: int = 2
+MAX_COLORS: int = 16
+
 
 class ThemeBias(str, Enum):
     """Optional light/dark bias for extraction and semantic role assignment."""
@@ -57,8 +60,10 @@ class ExtractionConfig:
     theme_bias: ThemeBias = ThemeBias.OFF
 
     def __post_init__(self) -> None:
-        if not (2 <= self.num_colors <= 8):
-            raise ValueError(f"num_colors must be between 2 and 8, got {self.num_colors}")
+        if not (MIN_COLORS <= self.num_colors <= MAX_COLORS):
+            raise ValueError(
+                f"num_colors must be between {MIN_COLORS} and {MAX_COLORS}, got {self.num_colors}"
+            )
 
 
 @dataclass(frozen=True)
@@ -97,7 +102,7 @@ class PaletteResult:
 
 @dataclass(frozen=True)
 class ThemeAssignment:
-    """Semantic UI role mapping for an extracted palette of 2..8 colors."""
+    """Semantic UI role mapping for an extracted palette of 2..16 colors."""
 
     background: RGB
     text: RGB
@@ -109,3 +114,11 @@ class ThemeAssignment:
     highlight: RGB | None
     index_by_role: dict[str, int]
     role_by_index: list[str]
+    accent_tertiary: RGB | None = None
+    surface_secondary: RGB | None = None
+    divider: RGB | None = None
+    shadow: RGB | None = None
+    accent_quaternary: RGB | None = None
+    surface_tertiary: RGB | None = None
+    muted_secondary: RGB | None = None
+    border_secondary: RGB | None = None
