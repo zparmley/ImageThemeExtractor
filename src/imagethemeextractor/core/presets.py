@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from imagethemeextractor.core.app_paths import default_presets_dir
 from imagethemeextractor.core.models import (
     RGB,
     DistributionWeights,
@@ -16,9 +17,6 @@ from imagethemeextractor.core.models import (
     ThemeBias,
 )
 from imagethemeextractor.core.theme_roles import active_roles_for_count
-
-DEFAULT_PRESETS_DIR = Path.home() / ".imagethemeextractor" / "presets"
-
 
 def _validate_rgb(item: Any) -> RGB:
     if not isinstance(item, (list, tuple)) or len(item) != 3:
@@ -146,8 +144,8 @@ def _slugify(name: str) -> str:
 class PresetStore:
     """Reads and writes ThemePreset JSON files inside a directory."""
 
-    def __init__(self, directory: Path = DEFAULT_PRESETS_DIR) -> None:
-        self.directory = Path(directory)
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = Path(directory) if directory is not None else default_presets_dir()
 
     def _path_for_name(self, name: str) -> Path:
         return self.directory / f"{_slugify(name)}.json"

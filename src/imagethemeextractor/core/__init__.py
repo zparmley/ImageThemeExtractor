@@ -1,5 +1,6 @@
 """Core color science, palette extraction, modifiers, roles, and export utilities."""
 
+from imagethemeextractor.core.app_paths import app_data_dir, default_presets_dir, default_settings_path
 from imagethemeextractor.core.color_space import (
     contrasting_bw,
     oklab_distance,
@@ -34,7 +35,8 @@ from imagethemeextractor.core.models import (
     ThemeBias,
 )
 from imagethemeextractor.core.modifiers import apply_modifiers
-from imagethemeextractor.core.presets import DEFAULT_PRESETS_DIR, PresetStore, ThemePreset
+from imagethemeextractor.core.presets import PresetStore, ThemePreset
+from imagethemeextractor.core.recent_dirs import RecentDirs
 from imagethemeextractor.core.theme_roles import (
     ROLE_ORDER,
     active_roles_for_count,
@@ -44,7 +46,6 @@ from imagethemeextractor.core.theme_roles import (
 )
 
 __all__ = [
-    "DEFAULT_PRESETS_DIR",
     "DistributionWeights",
     "ExportFormat",
     "ExtractionConfig",
@@ -53,17 +54,21 @@ __all__ = [
     "ModifierConfig",
     "PaletteResult",
     "PresetStore",
+    "RecentDirs",
     "RGB",
     "ROLE_ORDER",
     "ThemeAssignment",
     "ThemeBias",
     "ThemePreset",
     "active_roles_for_count",
+    "app_data_dir",
     "apply_modifiers",
     "assign_theme_roles",
     "build_theme_assignment",
     "contrasting_bw",
     "default_export_filename",
+    "default_presets_dir",
+    "default_settings_path",
     "export_extension",
     "export_file_filter",
     "export_palette",

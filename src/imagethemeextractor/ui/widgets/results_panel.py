@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent
@@ -176,7 +176,7 @@ class ResultsPanelWidget(QWidget):
         self._colors: list[RGB] = []
         self._roles: list[str] = []
         self._cards: list[ColorCardWidget] = []
-        self._default_export_dir: Path | None = None
+        self._export_dir_provider: Callable[[], Path | None] = lambda: None
         self._copy_reset_timer = QTimer(self)
         self._copy_reset_timer.setSingleShot(True)
         self._copy_reset_timer.timeout.connect(lambda: self.copy_button.setText("Copy"))
@@ -270,7 +270,13 @@ class ResultsPanelWidget(QWidget):
         self.theme_name_edit.setText(name)
 
     def set_default_export_dir(self, directory: Path | None) -> None:
-        self._default_export_dir = Path(directory) if directory is not None else None
+        """Use a fixed folder as the Export dialog's starting folder."""
+        fixed = Path(directory) if directory is not None else None
+        self._export_dir_provider = lambda: fixed
+
+    def set_export_dir_provider(self, provider: Callable[[], Path | None]) -> None:
+        """Compute the Export dialog's starting folder each time the dialog opens."""
+        self._export_dir_provider = provider
 
     def selected_format(self) -> ExportFormat:
         fmt = self.export_combo.currentData()
@@ -374,9 +380,11 @@ class ResultsPanelWidget(QWidget):
 
     def default_export_path(self) -> str:
         filename = default_export_filename(self.theme_name, self.selected_format())
-        if self._default_export_dir is not None and self._default_export_dir.exists():
-            return str(self._default_export_dir / filename)
-        return filename
+        export_dir = self._export_dir_provider()
+        if export_dir is not None and export_dir.is_dir():
+            return str(export_dir / filename)
+        # Explicit folder so the native save panel doesn't reuse the Open dialog's folder.
+        return str(Path.home() / filename)
 
     def export_to_file(self, path: str | Path) -> Path:
         text, fmt = self.format_current_palette()
