@@ -352,7 +352,8 @@ The **Load Image** and **Export** file dialogs now remember their own last-used 
 
 - Added `core/app_paths.py` (`app_data_dir`, `default_presets_dir`, `default_settings_path`, `migrate_legacy_data`) and `core/recent_dirs.py` (`RecentDirs`, JSON-backed, tolerant of missing/corrupt files and write errors).
 - `MainWindow` passes an explicit start folder to the Open dialog and persists `load_dir` on every successful image load; `export_dir` is persisted on every successful export. Loading an image no longer overwrites the export folder.
-- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes (52 passed, 0 failed).
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes (56 passed, 0 failed).
+- PR #1 review: migration is one-time (`.legacy-migrated` marker) and per-file fault tolerant; stored folders use `absolute()` (not `resolve()`) to keep symlinked paths as picked; Export folder is computed when the dialog opens; tests enable `QStandardPaths` test mode.
 
 ### Decisions
 

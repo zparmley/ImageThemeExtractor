@@ -116,7 +116,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(results_box, 1, 1)
 
         self._refresh_preset_list()
-        self.results_panel.set_default_export_dir(self.recent_dirs.get(EXPORT_DIR))
+        self.results_panel.set_export_dir_provider(self.default_export_dir)
         self.statusBar().showMessage("Ready — load a photograph or apply a saved preset")
 
     def _build_settings_group(self) -> QGroupBox:
@@ -443,6 +443,15 @@ class MainWindow(QMainWindow):
             return Path(pictures)
         return Path.home()
 
+    def default_export_dir(self) -> Path | None:
+        """Start folder for Export: last export folder, else the loaded image's folder."""
+        remembered = self.recent_dirs.get(EXPORT_DIR)
+        if remembered is not None:
+            return remembered
+        if self._image_path is not None and self._image_path.parent.is_dir():
+            return self._image_path.parent
+        return None
+
     def _open_file_dialog(self) -> None:
         # Always pass an explicit start folder: with "" the native macOS panel reuses the
         # app-wide last folder, which it shares with the Export (save) panel.
@@ -476,9 +485,6 @@ class MainWindow(QMainWindow):
         self.results_panel.clear()
         self.results_panel.set_theme_name(resolved.stem)
         self.recent_dirs.set(LOAD_DIR, resolved.parent)
-        if self.recent_dirs.get(EXPORT_DIR) is None:
-            # Nothing exported yet: suggest the image's folder until the user picks one.
-            self.results_panel.set_default_export_dir(resolved.parent)
         self.extract_button.setEnabled(True)
         self.statusBar().showMessage(f"Loaded {resolved.name} ({img.width}×{img.height}) — click Extract")
         return True
@@ -573,7 +579,5 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Copied palette as {fmt.value} to clipboard", 3000)
 
     def _on_palette_exported(self, saved_path: str, fmt: ExportFormat) -> None:
-        export_dir = Path(saved_path).parent
-        self.recent_dirs.set(EXPORT_DIR, export_dir)
-        self.results_panel.set_default_export_dir(export_dir)
+        self.recent_dirs.set(EXPORT_DIR, Path(saved_path).parent)
         self.statusBar().showMessage(f"Exported {fmt.value} to {Path(saved_path).name}", 3000)

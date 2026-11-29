@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -38,11 +39,13 @@ class RecentDirs:
     def set(self, key: str, directory: str | Path) -> None:
         """Remember `directory` for `key` (best effort)."""
         data = self._read()
-        data[key] = str(Path(directory).resolve())
+        # absolute(), not resolve(): keep the folder as the user reached it (symlinks).
+        data[key] = str(Path(directory).absolute())
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(self.path.suffix + ".tmp")
             tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
             tmp.replace(self.path)
         except OSError:
-            pass
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)

@@ -24,7 +24,7 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
 
 ## 3. Save & Load Presets
 
-- `core/presets.py` defines `ThemePreset` (schema v1 JSON) and `PresetStore` storing `.json` files in `~/.local/share/imagethemeextractor/presets/` (`$XDG_DATA_HOME` honoured; injectable `preset_dir` for testing). On launch, presets from the legacy `~/.imagethemeextractor/presets/` folder are copied (never overwritten or deleted) into the new folder by `core/app_paths.migrate_legacy_data()`.
+- `core/presets.py` defines `ThemePreset` (schema v1 JSON) and `PresetStore` storing `.json` files in `~/.local/share/imagethemeextractor/presets/` (`$XDG_DATA_HOME` honoured; injectable `preset_dir` for testing). On launch, presets from the legacy `~/.imagethemeextractor/presets/` folder are copied once (never overwritten or deleted) into the new folder by `core/app_paths.migrate_legacy_data()`; a `.legacy-migrated` marker in the data folder stops later launches from restoring presets the user has deleted.
 - Each preset persists:
   - `name`
   - `extraction`: `num_colors`, normalized `weights` (`dominant`, `disparate`, `gradient`), and `seed`
