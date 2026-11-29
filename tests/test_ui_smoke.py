@@ -345,3 +345,73 @@ def test_main_window_export_file_dialog(
     win.close()
     win.deleteLater()
     qapp.processEvents()
+
+
+def test_load_and_export_dialogs_remember_separate_folders(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photos_a = tmp_path / "photos_a"
+    photos_c = tmp_path / "photos_c"
+    themes_b = tmp_path / "themes_b"
+    for folder in (photos_a, photos_c, themes_b):
+        folder.mkdir()
+    image_a = photos_a / "alpine_kayak.png"
+    image_c = photos_c / "harbor.png"
+    make_synthetic_landscape().save(image_a)
+    make_synthetic_landscape().save(image_c)
+    settings = tmp_path / "settings.json"
+
+    open_starts: list[str] = []
+    save_starts: list[str] = []
+    next_open: list[Path] = []
+
+    def _fake_open_dialog(_parent, _title, start_dir: str, _filter: str):
+        open_starts.append(start_dir)
+        return str(next_open.pop(0)), ""
+
+    def _fake_save_dialog(_parent, _title, default_path: str, _filter: str):
+        save_starts.append(default_path)
+        return str(themes_b / Path(default_path).name), ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", _fake_open_dialog)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", _fake_save_dialog)
+
+    win = MainWindow(preset_dir=tmp_path / "presets", settings_path=settings)
+    # First run: nothing remembered yet, so Open starts outside any image folder.
+    next_open.append(image_a)
+    win.load_button.click()
+    assert Path(open_starts[-1]) not in (photos_a, themes_b)
+
+    # Before any export, Export suggests the image's folder; the user saves to B instead.
+    win.extract_button.click()
+    qapp.processEvents()
+    win.results_panel.export_button.click()
+    assert Path(save_starts[-1]).parent == photos_a
+    assert (themes_b / "alpine_kayak.json").exists()
+
+    # Exporting to B must not move the Open dialog; loading from C must not move Export.
+    next_open.append(image_c)
+    win.load_button.click()
+    assert Path(open_starts[-1]) == photos_a.resolve()
+    win.extract_button.click()
+    qapp.processEvents()
+    win.results_panel.export_button.click()
+    assert Path(save_starts[-1]) == themes_b.resolve() / "harbor.json"
+    win.close()
+
+    # A new window (next app run) restores both folders independently.
+    win2 = MainWindow(preset_dir=tmp_path / "presets", settings_path=settings)
+    assert win2.default_open_dir() == photos_c.resolve()
+    next_open.append(image_a)
+    win2.load_button.click()
+    assert Path(open_starts[-1]) == photos_c.resolve()
+    win2.extract_button.click()
+    qapp.processEvents()
+    win2.results_panel.export_button.click()
+    assert Path(save_starts[-1]) == themes_b.resolve() / "alpine_kayak.json"
+    win2.close()
+    win2.deleteLater()
+    win.deleteLater()
+    qapp.processEvents()

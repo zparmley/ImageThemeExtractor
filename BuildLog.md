@@ -338,3 +338,38 @@ Split clipboard copying and file saving in `ResultsPanelWidget` into dedicated *
 - `src/imagethemeextractor/ui/widgets/results_panel.py`, `ui/main_window.py` — Split `Copy` and `Export` handlers, added default export directory wiring, and fixed `selected_format()` `QVariant` coercion.
 - `tests/test_exporters.py`, `tests/test_ui_smoke.py` — Added filename/filter tests, distinct `ExportFormat` coverage, and `QFileDialog.getSaveFileName` export tests.
 - `docs/spec-v0.0.2.md`, `README.md` — Documented separate `Copy` and `Export` buttons.
+
+## 2026-11-28.3 Independent Load and Export folders; move data to ~/.local/share
+
+Author: minear worker-1 (claude-code/claude-opus-5-5)
+Areas: core, ui, tests, docs
+
+### Summary
+
+The **Load Image** and **Export** file dialogs now remember their own last-used folders independently and across restarts. App data moved from `~/.imagethemeextractor/` to `~/.local/share/imagethemeextractor/` (developer request), with a non-destructive copy of legacy presets.
+
+### Outcomes
+
+- Added `core/app_paths.py` (`app_data_dir`, `default_presets_dir`, `default_settings_path`, `migrate_legacy_data`) and `core/recent_dirs.py` (`RecentDirs`, JSON-backed, tolerant of missing/corrupt files and write errors).
+- `MainWindow` passes an explicit start folder to the Open dialog and persists `load_dir` on every successful image load; `export_dir` is persisted on every successful export. Loading an image no longer overwrites the export folder.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes (52 passed, 0 failed).
+
+### Decisions
+
+- **D-018**: Persist dialog folders in `~/.local/share/imagethemeextractor/settings.json` (honouring `$XDG_DATA_HOME`) and move presets to `~/.local/share/imagethemeextractor/presets/` — Developer direction on plan P1. Legacy presets are copied, not moved, so nothing is lost if the user downgrades. (Rejected: Qt `QSettings`, keeping `~/.imagethemeextractor/`)
+- **D-019**: Before the first export, the Export dialog suggests the loaded image's folder; after any export it sticks to the last export folder — Keeps the old first-run behaviour while making the folders independent.
+
+### Findings
+
+- Passing `""` as the Open dialog's start folder let the native macOS panel reuse the app-wide last folder, which it shares with the save panel; that, plus `load_image` calling `set_default_export_dir(image.parent)`, coupled the two dialogs (`src/imagethemeextractor/ui/main_window.py`).
+
+### Changelog
+
+- `src/imagethemeextractor/core/app_paths.py`, `core/recent_dirs.py` — New.
+- `src/imagethemeextractor/core/presets.py`, `core/__init__.py` — Replaced `DEFAULT_PRESETS_DIR` constant with `default_presets_dir()`; exported new helpers.
+- `src/imagethemeextractor/ui/main_window.py` — `settings_path` parameter, `default_open_dir()`, separate load/export folder persistence.
+- `src/imagethemeextractor/ui/widgets/results_panel.py` — Export falls back to the home folder instead of a bare filename.
+- `src/imagethemeextractor/__init__.py` — Run `migrate_legacy_data()` at startup.
+- `tests/conftest.py` — Autouse fixture isolating `HOME` / `XDG_DATA_HOME` so tests never write real user data.
+- `tests/test_recent_dirs.py`, `tests/test_ui_smoke.py` — New store, path, migration, and dialog-independence tests.
+- `README.md`, `docs/spec-v0.0.2.md` — Documented new data location and independent dialog folders.

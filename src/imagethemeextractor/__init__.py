@@ -6,6 +6,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
+from imagethemeextractor.core.app_paths import migrate_legacy_data
 from imagethemeextractor.ui.main_window import MainWindow
 
 _APP_STYLESHEET = """
@@ -80,6 +81,7 @@ def main() -> None:
     app.setStyle("Fusion")
     app.setStyleSheet(_APP_STYLESHEET)
 
+    migrate_legacy_data()
     window = MainWindow()
     window.show()
 

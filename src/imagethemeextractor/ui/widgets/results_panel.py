@@ -374,9 +374,10 @@ class ResultsPanelWidget(QWidget):
 
     def default_export_path(self) -> str:
         filename = default_export_filename(self.theme_name, self.selected_format())
-        if self._default_export_dir is not None and self._default_export_dir.exists():
+        if self._default_export_dir is not None and self._default_export_dir.is_dir():
             return str(self._default_export_dir / filename)
-        return filename
+        # Explicit folder so the native save panel doesn't reuse the Open dialog's folder.
+        return str(Path.home() / filename)
 
     def export_to_file(self, path: str | Path) -> Path:
         text, fmt = self.format_current_palette()

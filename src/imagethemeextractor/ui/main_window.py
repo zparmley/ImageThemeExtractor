@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from imagethemeextractor.core.app_paths import default_settings_path
 from imagethemeextractor.core.exporters import ExportFormat
 from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import (
@@ -36,7 +37,8 @@ from imagethemeextractor.core.models import (
     ThemeBias,
 )
 from imagethemeextractor.core.modifiers import apply_modifiers
-from imagethemeextractor.core.presets import DEFAULT_PRESETS_DIR, PresetStore, ThemePreset
+from imagethemeextractor.core.presets import PresetStore, ThemePreset
+from imagethemeextractor.core.recent_dirs import EXPORT_DIR, LOAD_DIR, RecentDirs
 from imagethemeextractor.core.theme_roles import (
     assign_theme_roles,
     build_theme_assignment,
@@ -51,12 +53,13 @@ from imagethemeextractor.ui.widgets.ternary_picker import TernaryPickerWidget
 class MainWindow(QMainWindow):
     """Primary ImageThemeExtractor application window."""
 
-    def __init__(self, preset_dir: Path | None = None) -> None:
+    def __init__(self, preset_dir: Path | None = None, settings_path: Path | None = None) -> None:
         super().__init__()
         self.setWindowTitle("ImageThemeExtractor")
         self.resize(1080, 720)
 
-        self.preset_store = PresetStore(preset_dir or DEFAULT_PRESETS_DIR)
+        self.preset_store = PresetStore(preset_dir)
+        self.recent_dirs = RecentDirs(settings_path or default_settings_path())
         self._image_path: Path | None = None
         self._pil_image: Image.Image | None = None
         self._raw_result: PaletteResult | None = None
@@ -113,6 +116,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(results_box, 1, 1)
 
         self._refresh_preset_list()
+        self.results_panel.set_default_export_dir(self.recent_dirs.get(EXPORT_DIR))
         self.statusBar().showMessage("Ready — load a photograph or apply a saved preset")
 
     def _build_settings_group(self) -> QGroupBox:
@@ -429,11 +433,23 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Deleted preset '{name}'", 3000)
         return removed
 
+    def default_open_dir(self) -> Path:
+        """Start folder for the Open dialog: last image folder, else Pictures, else home."""
+        remembered = self.recent_dirs.get(LOAD_DIR)
+        if remembered is not None:
+            return remembered
+        pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
+        if pictures and Path(pictures).is_dir():
+            return Path(pictures)
+        return Path.home()
+
     def _open_file_dialog(self) -> None:
+        # Always pass an explicit start folder: with "" the native macOS panel reuses the
+        # app-wide last folder, which it shares with the Export (save) panel.
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "Open Photograph",
-            "",
+            str(self.default_open_dir()),
             "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.gif)",
         )
         if file_path:
@@ -459,7 +475,10 @@ class MainWindow(QMainWindow):
         self.example_scene.clear()
         self.results_panel.clear()
         self.results_panel.set_theme_name(resolved.stem)
-        self.results_panel.set_default_export_dir(resolved.parent)
+        self.recent_dirs.set(LOAD_DIR, resolved.parent)
+        if self.recent_dirs.get(EXPORT_DIR) is None:
+            # Nothing exported yet: suggest the image's folder until the user picks one.
+            self.results_panel.set_default_export_dir(resolved.parent)
         self.extract_button.setEnabled(True)
         self.statusBar().showMessage(f"Loaded {resolved.name} ({img.width}×{img.height}) — click Extract")
         return True
@@ -554,4 +573,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Copied palette as {fmt.value} to clipboard", 3000)
 
     def _on_palette_exported(self, saved_path: str, fmt: ExportFormat) -> None:
+        export_dir = Path(saved_path).parent
+        self.recent_dirs.set(EXPORT_DIR, export_dir)
+        self.results_panel.set_default_export_dir(export_dir)
         self.statusBar().showMessage(f"Exported {fmt.value} to {Path(saved_path).name}", 3000)

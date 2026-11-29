@@ -24,7 +24,7 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
 
 ## 3. Save & Load Presets
 
-- `core/presets.py` defines `ThemePreset` (schema v1 JSON) and `PresetStore` storing `.json` files in `~/.imagethemeextractor/presets/` (injectable `preset_dir` for testing).
+- `core/presets.py` defines `ThemePreset` (schema v1 JSON) and `PresetStore` storing `.json` files in `~/.local/share/imagethemeextractor/presets/` (`$XDG_DATA_HOME` honoured; injectable `preset_dir` for testing). On launch, presets from the legacy `~/.imagethemeextractor/presets/` folder are copied (never overwritten or deleted) into the new folder by `core/app_paths.migrate_legacy_data()`.
 - Each preset persists:
   - `name`
   - `extraction`: `num_colors`, normalized `weights` (`dominant`, `disparate`, `gradient`), and `seed`
@@ -38,6 +38,7 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
 
 - `ResultsPanelWidget` includes an editable **Theme Name** input (`theme_name_edit`) auto-filled from the loaded image's filename stem (`Path.stem`) or saved preset name, updating the `Example Scene` headline live.
 - **Copy** writes the formatted theme directly to the system clipboard, while **Export** opens a file-save dialog pre-populated with `<theme_name>.json` (JSON RGB/Hex), `<theme_name>.py` (Python RGB), or `<theme_name>.css` (CSS Variables).
+- The **Load Image** and **Export** dialogs remember their last-used folders independently via `core/recent_dirs.RecentDirs` (`load_dir` / `export_dir` in `~/.local/share/imagethemeextractor/settings.json`, injectable `settings_path` for testing). Load starts in the last image folder (else Pictures, else home). Export starts in the last export folder; until the first export it suggests the loaded image's folder (else home). Loading an image never changes the remembered export folder, and exporting never changes the load folder.
 - `export_palette(colors, fmt, roles=..., theme_name=...)` in `core/exporters.py` wraps exported palettes under `theme_name` (defaulting to `"theme"` when blank) and keys inner entries by semantic role names in canonical `ROLE_ORDER` (`background`, `text`, `accent`, `surface`, `accent_2`, `muted`, `border`, `highlight`):
   - **JSON (RGB)**: `{ "<theme_name>": { "background": [R, G, B], ... } }`
   - **JSON (Hex)**: `{ "<theme_name>": { "background": "#RRGGBB", ... } }`
