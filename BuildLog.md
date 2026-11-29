@@ -338,3 +338,32 @@ Split clipboard copying and file saving in `ResultsPanelWidget` into dedicated *
 - `src/imagethemeextractor/ui/widgets/results_panel.py`, `ui/main_window.py` — Split `Copy` and `Export` handlers, added default export directory wiring, and fixed `selected_format()` `QVariant` coercion.
 - `tests/test_exporters.py`, `tests/test_ui_smoke.py` — Added filename/filter tests, distinct `ExportFormat` coverage, and `QFileDialog.getSaveFileName` export tests.
 - `docs/spec-v0.0.2.md`, `README.md` — Documented separate `Copy` and `Export` buttons.
+
+## 2026-11-28.3 Increase maximum extracted colors from 8 to 16
+
+Author: antigravity/gemini-4 (Minear worker-2)
+Areas: core, ui, tests, docs
+
+### Summary
+
+Raised the maximum extracted palette size from 8 to 16 colors (`MIN_COLORS = 2`, `MAX_COLORS = 16`), introducing 8 additional non-status semantic roles (`Accent 3`, `Surface 2`, `Divider`, `Shadow`, `Accent 4`, `Surface 3`, `Muted 2`, `Border 2`), progressive `ExampleSceneWidget` tiers for 9–16 colors, capped K-Means++ oversampling with distinct low-color padding, and expanded unit/benchmark/UI tests. Preserved byte-identical role assignments for palettes of 2–8 colors.
+
+### Outcomes
+
+- Defined `MIN_COLORS = 2` and `MAX_COLORS = 16` in `src/imagethemeextractor/core/models.py` (re-exported in `core/__init__.py`) and extended `ThemeAssignment` with 8 optional fields (`accent_tertiary`, `surface_secondary`, `divider`, `shadow`, `accent_quaternary`, `surface_tertiary`, `muted_secondary`, `border_secondary`).
+- Extended `ROLE_ORDER`, `active_roles_for_count`, `build_theme_assignment`, and `assign_theme_roles` in `src/imagethemeextractor/core/theme_roles.py` to support 2–16 colors while keeping 2–8 role outputs identical.
+- Updated `src/imagethemeextractor/core/extractor.py` to cap over-clustering at `min(64, max(28, num_colors * 6))` and ensure `_pad_palette_colors` generates distinct RGB colors up to 16 swatches on low-color images.
+- Updated `MainWindow` slider/spinbox ranges, `ResultsPanelWidget` role dropdown gating, and `ExampleSceneWidget` progressive hierarchy (Accent 3 badge, Surface 2 nested panel, Divider rules, card drop shadow, Accent 4 badge, Surface 3 tile, Muted 2 caption, Border 2 framing).
+- Added unit, benchmark, exporter, preset, and UI smoke tests covering 2–16 colors and regression-locking 2–8 assignments; `QT_QPA_PLATFORM=offscreen uv run pytest -v` passes (59 passed, 0 failed).
+
+### Decisions
+
+- **D-018**: Raise the palette cap to 16 with numbered non-status semantic roles (`Accent 3`, `Surface 2`, `Divider`, `Shadow`, `Accent 4`, `Surface 3`, `Muted 2`, `Border 2`) while keeping 2–8 behavior unchanged — Aligns with developer guidance (Q2) to support richer theme token sets without inventing unreliable image-derived status colors (`success`/`error`), while preserving backward compatibility for 2–8 color palettes and presets. (Rejected: capping at 12, adding semantic status roles)
+
+### Changelog
+
+- `src/imagethemeextractor/core/models.py`, `theme_roles.py`, `__init__.py` — Added `MIN_COLORS`/`MAX_COLORS`, extended `ThemeAssignment`, `ROLE_ORDER`, and `assign_theme_roles` for 2–16 colors.
+- `src/imagethemeextractor/core/extractor.py` — Capped K-Means++ clusters at 64 and fixed low-color padding beyond 12 swatches.
+- `src/imagethemeextractor/ui/main_window.py`, `widgets/results_panel.py`, `widgets/example_scene.py` — Updated ranges to `2..16` and added progressive Example Scene elements for tiers 9–16.
+- `tests/` — Extended `synthetic_data.py`, `test_theme_roles.py`, `test_extractor.py`, `test_reference_benchmark.py`, `test_exporters.py`, `test_presets.py`, and `test_ui_smoke.py` to cover 2–16 colors.
+- `README.md`, `docs/spec-v0.0.2.md`, `BuildLog.md` — Documented 16-color support, semantic roles, and progressive scene tiers.

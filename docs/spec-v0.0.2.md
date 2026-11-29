@@ -14,11 +14,21 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
   - Locked swatches stay at their exact indices; unlocked indices receive newly chosen colors.
 - Post-extraction OKLCH modifiers still apply uniformly to the full palette for visual harmony, while the underlying raw locked colors remain pinned across ternary changes and re-extractions.
 
-## 2. Manual Role Swapping
+## 2. Manual Role Swapping & 16-Color Palettes
 
-- Each swatch card displays an interactive role selector (`ColorCardWidget.role_combo`) containing the active roles for the current color count (`2..8`):
-  `Background`, `Text`, `Accent`, `Surface`, `Accent 2`, `Muted`, `Border`, `Highlight`.
+- Extraction and role assignment support `2..16` colors (`MIN_COLORS = 2`, `MAX_COLORS = 16` in `core/models.py`).
+- Each swatch card displays an interactive role selector (`ColorCardWidget.role_combo`) containing the active roles for the current color count (`2..16`):
+  `Background`, `Text`, `Accent`, `Surface`, `Accent 2`, `Muted`, `Border`, `Highlight`, `Accent 3`, `Surface 2`, `Divider`, `Shadow`, `Accent 4`, `Surface 3`, `Muted 2`, `Border 2`.
 - Choosing a different role invokes `swap_theme_role(assignment, colors, index, new_role)` in `core/theme_roles.py`, swapping roles 1-to-1 with the current holder and immediately updating `ExampleSceneWidget` and `ResultsPanelWidget`.
+- `ExampleSceneWidget` progressively reveals additional UI elements for palettes of `9..16` colors:
+  - `9` (`Accent 3`): tertiary accent badge and 5th palette bar
+  - `10` (`Surface 2`): nested elevated inner panel
+  - `11` (`Divider`): dedicated 1px separator rules
+  - `12` (`Shadow`): card drop shadow (`QGraphicsDropShadowEffect`)
+  - `13` (`Accent 4`): quaternary accent badge and 6th palette bar
+  - `14` (`Surface 3`): tertiary surface tile inside the nested panel
+  - `15` (`Muted 2`): secondary muted caption inside the nested panel
+  - `16` (`Border 2`): inner panel and tile border accent
 - Swapped role assignments persist across live modifier slider adjustments and re-extractions (when `num_colors` matches).
 - Clicking **Auto Roles** clears custom swaps and restores `assign_theme_roles()`.
 
@@ -38,7 +48,7 @@ V 0.0.2 builds on [V 0.0.1](spec-v0.0.1.md) with three interactive workflow enha
 
 - `ResultsPanelWidget` includes an editable **Theme Name** input (`theme_name_edit`) auto-filled from the loaded image's filename stem (`Path.stem`) or saved preset name, updating the `Example Scene` headline live.
 - **Copy** writes the formatted theme directly to the system clipboard, while **Export** opens a file-save dialog pre-populated with `<theme_name>.json` (JSON RGB/Hex), `<theme_name>.py` (Python RGB), or `<theme_name>.css` (CSS Variables).
-- `export_palette(colors, fmt, roles=..., theme_name=...)` in `core/exporters.py` wraps exported palettes under `theme_name` (defaulting to `"theme"` when blank) and keys inner entries by semantic role names in canonical `ROLE_ORDER` (`background`, `text`, `accent`, `surface`, `accent_2`, `muted`, `border`, `highlight`):
+- `export_palette(colors, fmt, roles=..., theme_name=...)` in `core/exporters.py` wraps exported palettes under `theme_name` (defaulting to `"theme"` when blank) and keys inner entries by semantic role names in canonical `ROLE_ORDER` (`background`, `text`, `accent`, `surface`, `accent_2`, `muted`, `border`, `highlight`, `accent_3`, `surface_2`, `divider`, `shadow`, `accent_4`, `surface_3`, `muted_2`, `border_2`):
   - **JSON (RGB)**: `{ "<theme_name>": { "background": [R, G, B], ... } }`
   - **JSON (Hex)**: `{ "<theme_name>": { "background": "#RRGGBB", ... } }`
   - **Python (RGB)**: `{ "<theme_name>": { "background": (R, G, B), ... } }`

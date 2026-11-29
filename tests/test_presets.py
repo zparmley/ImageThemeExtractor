@@ -5,12 +5,14 @@ from pathlib import Path
 import pytest
 
 from imagethemeextractor.core.models import (
+    MAX_COLORS,
     DistributionWeights,
     ExtractionConfig,
     ModifierConfig,
     ThemeBias,
 )
 from imagethemeextractor.core.presets import PresetStore, ThemePreset
+from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
 
 def test_theme_preset_roundtrip_with_and_without_palette() -> None:
@@ -83,3 +85,37 @@ def test_preset_store_crud_and_corrupt_file_resilience(tmp_path: Path) -> None:
     assert store.delete_preset("Warm Earth") is False
     with pytest.raises(FileNotFoundError):
         store.load_preset("Warm Earth")
+
+
+def test_theme_preset_roundtrip_16_colors(tmp_path: Path) -> None:
+    colors_16 = [(10 + i * 14, 20 + i * 10, 240 - i * 12) for i in range(MAX_COLORS)]
+    roles_16 = list(reversed(ROLE_ORDER))
+    preset_16 = ThemePreset(
+        name="Full 16 Theme",
+        extraction=ExtractionConfig(
+            num_colors=MAX_COLORS,
+            weights=DistributionWeights(0.4, 0.4, 0.2),
+            seed=7,
+            theme_bias=ThemeBias.LIGHT,
+        ),
+        modifiers=ModifierConfig(warmth=0.1, saturation=-0.05, lightness=0.15, depth=0.2),
+        colors=colors_16,
+        role_by_index=roles_16,
+    )
+    store = PresetStore(tmp_path)
+    store.save_preset(preset_16)
+    reloaded = store.load_preset("Full 16 Theme")
+    assert reloaded == preset_16
+    assert reloaded.role_by_index == roles_16
+
+    # Existing 8-color presets still round-trip cleanly
+    colors_8 = colors_16[:8]
+    preset_8 = ThemePreset(
+        name="Legacy 8 Theme",
+        extraction=ExtractionConfig(num_colors=8),
+        modifiers=ModifierConfig(),
+        colors=colors_8,
+        role_by_index=list(ROLE_ORDER[:8]),
+    )
+    store.save_preset(preset_8)
+    assert store.load_preset("Legacy 8 Theme") == preset_8
