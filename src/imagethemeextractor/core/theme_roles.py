@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Sequence
 
 import numpy as np
@@ -103,6 +104,95 @@ def swap_theme_role(
     updated[index] = new_role
     updated[other_index] = current_role
     return build_theme_assignment(colors, updated)
+
+
+def _min_cost_assignment(cost_matrix: list[list[float]]) -> list[int]:
+    """Return exact minimum-cost column permutation for rows 0..m-1 (m <= 8).
+
+    Ties break deterministically by preferring smaller column indices in row order.
+    """
+    m = len(cost_matrix)
+    if m == 0:
+        return []
+    dp: dict[int, tuple[float, tuple[int, ...]]] = {0: (0.0, ())}
+    for row in range(m):
+        next_dp: dict[int, tuple[float, tuple[int, ...]]] = {}
+        row_costs = cost_matrix[row]
+        for mask, (cur_cost, cols) in dp.items():
+            for col in range(m):
+                bit = 1 << col
+                if mask & bit:
+                    continue
+                nmask = mask | bit
+                cand = (cur_cost + row_costs[col], cols + (col,))
+                prev = next_dp.get(nmask)
+                if prev is None or cand < prev:
+                    next_dp[nmask] = cand
+        dp = next_dp
+    return list(dp[(1 << m) - 1][1])
+
+
+def _extended_role_cost_matrix(
+    ext_roles: Sequence[str],
+    candidates: Sequence[int],
+    colors: Sequence[RGB],
+    lab: np.ndarray,
+    L_vals: np.ndarray,
+    C_vals: np.ndarray,
+    bg_idx: int,
+    text_idx: int,
+    surface_idx: int,
+    muted_idx: int,
+    accent_indices: Sequence[int],
+    theme_bias: ThemeBias,
+) -> list[list[float]]:
+    """Build role x candidate cost matrix for joint assignment of roles 9..16."""
+    bg_l = float(L_vals[bg_idx])
+    ref_surface_rgb = colors[surface_idx]
+    muted_cr = wcag_contrast_ratio(colors[muted_idx], colors[bg_idx])
+    target_m2 = min(2.4, max(1.3, 0.75 * muted_cr))
+    log_m1 = math.log2(max(1.0, muted_cr))
+    log_m2_target = math.log2(max(1.0, target_m2))
+    log_div_target = math.log2(1.5)
+    mid_l = 0.5 * (float(L_vals[surface_idx]) + float(L_vals[text_idx]))
+    is_dark_bg = (theme_bias is ThemeBias.DARK) or (theme_bias is ThemeBias.OFF and bg_l < 0.5)
+
+    cost_matrix: list[list[float]] = []
+    for role in ext_roles:
+        row: list[float] = []
+        for idx in candidates:
+            li = float(L_vals[idx])
+            ci = float(C_vals[idx])
+            dl_bg = abs(li - bg_l)
+            cr_bg = wcag_contrast_ratio(colors[idx], colors[bg_idx])
+            cr_surf = wcag_contrast_ratio(colors[idx], ref_surface_rgb)
+            log_cr_bg = math.log2(max(1.0, cr_bg))
+            log_cr_surf = math.log2(max(1.0, cr_surf))
+            min_acc_d = min(oklab_distance(lab[idx], lab[a]) for a in accent_indices)
+
+            if role == "Surface 2":
+                cost = 12.2 * dl_bg + 20.0 * max(0.0, dl_bg - 0.25) + 1.5 * ci
+            elif role == "Surface 3":
+                cost = 11.8 * dl_bg + 20.0 * max(0.0, dl_bg - 0.25) + 1.5 * ci
+            elif role == "Divider":
+                cost = 2.0 * abs(log_cr_surf - log_div_target) + 0.8 * ci
+            elif role == "Muted 2":
+                cost = (
+                    4.0 * abs(log_cr_bg - log_m2_target)
+                    + 15.0 * max(0.0, log_cr_bg - log_m1)
+                    + 1.0 * ci
+                )
+            elif role == "Shadow":
+                cost = (2.5 * (1.0 - li) if is_dark_bg else 2.5 * li) + 0.8 * ci
+            elif role == "Accent 3":
+                cost = -3.2 * ci - 1.2 * min_acc_d
+            elif role == "Accent 4":
+                cost = -2.8 * ci - 1.2 * min_acc_d
+            else:  # Border 2
+                cost = 1.5 * abs(li - mid_l) + 0.6 * ci
+            row.append(cost)
+        cost_matrix.append(row)
+    return cost_matrix
 
 
 def assign_theme_roles(
@@ -230,83 +320,30 @@ def assign_theme_roles(
         )
         _claim("Highlight", highlight_idx)
 
-    accent_indices = [i for i in (accent_idx, accent2_idx) if i is not None]
-
-    def _claim_furthest_accent(role: str) -> None:
-        if not remaining or not accent_indices:
-            return
-        idx = max(
-            remaining,
-            key=lambda i: (
-                min(oklab_distance(lab[i], lab[a]) for a in accent_indices) + 0.8 * float(C_vals[i]),
-                -i,
-            ),
-        )
-        _claim(role, idx)
-        accent_indices.append(idx)
-
-    def _claim_surface_tier(role: str) -> None:
-        if not remaining:
-            return
-        idx = min(
-            remaining,
-            key=lambda i: (abs(float(L_vals[i]) - float(L_vals[bg_idx])), float(C_vals[i]), i),
-        )
-        _claim(role, idx)
-
-    # 9. Accent 3: tertiary accent furthest perceptually from prior accents + chroma bonus
-    _claim_furthest_accent("Accent 3")
-
-    # 10. Surface 2: next-closest lightness to Background for nested elevated surfaces
-    _claim_surface_tier("Surface 2")
-
-    # 11. Divider: subtle separator with low contrast against Surface/Background (~1.5 WCAG)
+    # 9..16: Joint minimum-cost bipartite matching so tightly constrained surface/muted
+    # roles are not starved by earlier greedy picks.
     if remaining:
-        ref_surface_rgb = colors[surface_idx] if surface_idx is not None else colors[bg_idx]
-        divider_idx = min(
-            remaining,
-            key=lambda i: (
-                abs(wcag_contrast_ratio(colors[i], ref_surface_rgb) - 1.5),
-                float(C_vals[i]),
-                i,
-            ),
+        assert surface_idx is not None
+        assert muted_idx is not None
+        assert accent_idx is not None
+        assert accent2_idx is not None
+        ext_roles = ROLE_ORDER[8:n]
+        candidates = list(remaining)
+        cost_matrix = _extended_role_cost_matrix(
+            ext_roles=ext_roles,
+            candidates=candidates,
+            colors=colors,
+            lab=lab,
+            L_vals=L_vals,
+            C_vals=C_vals,
+            bg_idx=bg_idx,
+            text_idx=text_idx,
+            surface_idx=surface_idx,
+            muted_idx=muted_idx,
+            accent_indices=[accent_idx, accent2_idx],
+            theme_bias=theme_bias,
         )
-        _claim("Divider", divider_idx)
-
-    # 12. Shadow: deepest tone (or lightest under Dark bias so elevation remains visible)
-    if remaining:
-        if theme_bias is ThemeBias.DARK:
-            shadow_idx = max(
-                remaining,
-                key=lambda i: (float(L_vals[i]) - 0.5 * float(C_vals[i]), -i),
-            )
-        else:
-            shadow_idx = min(
-                remaining,
-                key=lambda i: (float(L_vals[i]) + 0.5 * float(C_vals[i]), i),
-            )
-        _claim("Shadow", shadow_idx)
-
-    # 13. Accent 4: quaternary accent furthest from prior accents + chroma bonus
-    _claim_furthest_accent("Accent 4")
-
-    # 14. Surface 3: third surface elevation tier near Background lightness
-    _claim_surface_tier("Surface 3")
-
-    # 15. Muted 2: secondary muted tone targeting subtle ~2.4 contrast against Background
-    if remaining:
-        muted2_idx = min(
-            remaining,
-            key=lambda i: (
-                abs(wcag_contrast_ratio(colors[i], colors[bg_idx]) - 2.4),
-                float(C_vals[i]),
-                i,
-            ),
-        )
-        _claim("Muted 2", muted2_idx)
-
-    # 16. Border 2: final remaining color for secondary borders
-    if remaining:
-        _claim("Border 2", remaining[0])
+        for role, col in zip(ext_roles, _min_cost_assignment(cost_matrix)):
+            _claim(role, candidates[col])
 
     return build_theme_assignment(colors, role_by_index)

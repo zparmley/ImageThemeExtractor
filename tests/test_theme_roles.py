@@ -1,8 +1,14 @@
 """Unit tests for semantic UI theme role assignment."""
 
 import pytest
+from synthetic_data import (
+    make_synthetic_landscape,
+    make_synthetic_reference_palettes,
+    make_synthetic_sunset,
+)
 
-from imagethemeextractor.core.color_space import relative_luminance, wcag_contrast_ratio
+from imagethemeextractor.core.color_space import relative_luminance, srgb_to_oklab, wcag_contrast_ratio
+from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, ExtractionConfig, ThemeBias
 from imagethemeextractor.core.theme_roles import (
     ROLE_ORDER,
@@ -152,3 +158,43 @@ def test_swap_and_bias_at_16_colors() -> None:
     assert swapped.role_by_index[a4_idx] == "Border 2"
     assert swapped.accent_quaternary == FULL_16[b2_idx]
     assert swapped.border_secondary == FULL_16[a4_idx]
+
+
+def test_extended_role_invariants_at_16_colors() -> None:
+    def _lightness(rgb: tuple[int, int, int]) -> float:
+        return float(srgb_to_oklab(rgb)[0])
+
+    for scene in (make_synthetic_landscape(), make_synthetic_sunset()):
+        for bias in (ThemeBias.OFF, ThemeBias.LIGHT, ThemeBias.DARK):
+            res = extract_palette(scene, ExtractionConfig(num_colors=MAX_COLORS, theme_bias=bias))
+            a = assign_theme_roles(res.raw_colors, theme_bias=bias)
+            assert a.surface_secondary is not None
+            assert a.surface_tertiary is not None
+            assert a.muted_text is not None
+            assert a.muted_secondary is not None
+
+            l_bg = _lightness(a.background)
+            dl_s2 = abs(_lightness(a.surface_secondary) - l_bg)
+            dl_s3 = abs(_lightness(a.surface_tertiary) - l_bg)
+            assert dl_s2 <= 0.25
+            assert dl_s3 <= 0.28
+            assert dl_s2 <= dl_s3 + 1e-9
+
+            cr_m1 = wcag_contrast_ratio(a.muted_text, a.background)
+            cr_m2 = wcag_contrast_ratio(a.muted_secondary, a.background)
+            assert cr_m2 <= cr_m1 + 1e-9
+
+    for palette in make_synthetic_reference_palettes(MAX_COLORS):
+        a = assign_theme_roles(palette)
+        assert a.surface_secondary is not None
+        assert a.surface_tertiary is not None
+        assert a.muted_text is not None
+        assert a.muted_secondary is not None
+
+        l_bg = _lightness(a.background)
+        assert abs(_lightness(a.surface_secondary) - l_bg) <= 0.25
+        assert abs(_lightness(a.surface_tertiary) - l_bg) <= 0.30
+        assert (
+            wcag_contrast_ratio(a.muted_secondary, a.background)
+            <= wcag_contrast_ratio(a.muted_text, a.background) + 1e-9
+        )
