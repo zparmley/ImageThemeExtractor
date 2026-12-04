@@ -476,8 +476,42 @@ Added the `imagethemeextractor.cli` entry point and a `CLI Command` dialog besid
 - `src/imagethemeextractor/ui/main_window.py`, `ui/widgets/results_panel.py` — Added command generation and the copy dialog.
 - `tests/test_ui_smoke.py`, `README.md` — Added an export reproduction test and command-line usage.
 
+## 2026-12-04.0 Theme name follows the Bias setting
 
-## 2026-12-04.0 Add INTEGRATE.md guide for consuming exported themes
+Author: claude-code/claude-opus-5-5
+Areas: ui, cli, tests, docs
+
+### Summary
+
+The theme name now carries a `_light` or `_dark` suffix that follows the **Bias** toggle. One pure helper rewrites the suffix. The GUI uses it on Bias clicks, image load, reset, and preset load. The CLI uses it for the default name only.
+
+### Outcomes
+
+- Added `apply_bias_suffix(name, bias)`: strips all trailing `_light`/`_dark` groups (case-insensitive), then adds the suffix for the bias. Off adds nothing. Names with nothing left after stripping are returned unchanged.
+- The Theme Name field, the Example Scene title, and the default export file name follow Bias changes in the GUI.
+- The CLI default name (source stem or `theme`) gets the `--bias` suffix. An explicit `--theme-name` is used exactly as given.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (145 passed).
+
+### Decisions
+
+- **D-024**: `MainWindow.set_theme_bias` also rewrites the name suffix. As a result, applying a preset while an image is loaded keeps the image-based name and changes only its suffix, and **Reset** removes the suffix. — The name must follow the Bias buttons on every path that changes them. (Rejected: rewriting only the no-image preset path.)
+- **D-025**: Rewrite the name only when the bias actually changes (`MainWindow._applied_bias`). — `QButtonGroup.buttonClicked` also fires for the already-checked button, and that click must not change a hand-typed name.
+- **D-026**: Bias clicks also rewrite hand-typed names, but only the trailing suffix changes. — This follows the task's stated default.
+
+### Findings
+
+- An image file whose name already ends in `_dark`/`_light` is seeded without that suffix while Bias is Off (for example `sunset_dark.jpg` gives `sunset`). This follows from "Off gives the base name".
+- `MainWindow.cli_command` always passes `--theme-name`, so copied CLI commands still reproduce the displayed export exactly.
+
+### Changelog
+
+- `src/imagethemeextractor/core/theme_names.py` — New `apply_bias_suffix` and `BIAS_SUFFIXES`.
+- `src/imagethemeextractor/ui/main_window.py` — `_applied_bias`, `_apply_bias_to_theme_name`, the `_on_bias_changed` guard, `set_theme_bias`, and the name seeding in `load_image`, `reset_settings`, and `apply_preset_by_name`.
+- `src/imagethemeextractor/cli.py` — The default theme name gets the bias suffix; updated the `--theme-name` help.
+- `tests/test_theme_names.py`, `tests/test_cli.py`, `tests/test_ui_smoke.py` — Helper, CLI, and GUI tests.
+- `README.md` — One sentence on the suffix under **Theme Mode Bias**.
+
+## 2026-12-04.2 Add INTEGRATE.md guide for consuming exported themes
 
 Author: antigravity/gemini-4
 Areas: docs
@@ -492,11 +526,12 @@ Added `INTEGRATE.md` at the repository root as a self-contained specification fo
 - Generated and verified all six CLI example outputs (`alpine_dark` at 6 colors across all four formats, plus 2-color and 16-color JSON Hex) directly against `imagethemeextractor.cli` on commit `1f41718`.
 - Extracted and executed the embedded Python (`resolve_theme`, `parse_theme`) and TypeScript (`resolveTheme`, `parseTheme`, OKLab/OKLCH helpers, shade recipes) code blocks from `INTEGRATE.md` across 30 real CLI exports (counts 2–16, light and dark bias) plus a grayscale theme; Python and TypeScript outputs matched with 0 channel difference and met all contrast and invariance assertions.
 - Added a one-line link to `INTEGRATE.md` under `## Documentation` in `README.md`.
-- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (88 passed, 0 failed); repo is green.
+- Later in the session: merged `main` after the Bias-suffix change (2026-12-04.0) and updated `INTEGRATE.md` Section 5 to describe the merged rules (`core/theme_names.py` `apply_bias_suffix`). Renumbered this entry from `2026-12-04.0` / `D-024` to `2026-12-04.2` / `D-033`, because `main` already uses `.0` / `D-024`, and the recipes PR (#5) uses `.1` / `D-027`–`D-032`.
+- Verification after the merge: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (145 passed); repo is green.
 
 ### Decisions
 
-- **D-024**: Document the OKLCH fallback constants (0.04 lightness steps, `t = 0.3` borders, `+120°` hue shift, 4.5:1 AA bisection for fallback `muted`) as recommended defaults rather than format invariants, and document `_light`/`_dark` bias suffixes as a pending change until task #3 merges — Keeps `INTEGRATE.md` accurate to `origin/main` while still giving consumers a complete, tested reference implementation.
+- **D-033**: Document the OKLCH fallback constants (0.04 lightness steps, `t = 0.3` borders, `+120°` hue shift, 4.5:1 AA bisection for fallback `muted`) as recommended defaults rather than format invariants, and document `_light`/`_dark` bias suffixes as new (task #3 merged during this session; Section 5 now matches `apply_bias_suffix`) — Keeps `INTEGRATE.md` accurate to `origin/main` while still giving consumers a complete, tested reference implementation.
 
 ### Changelog
 

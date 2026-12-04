@@ -13,7 +13,7 @@ A PySide6 desktop application for extracting 2–16 color themes from photograph
 - **Manual Role Swapping (V 0.0.2)**: Reassign up to 16 semantic roles (`Background`, `Text`, `Accent`, `Surface`, `Accent 2`, `Muted`, `Border`, `Highlight`, `Accent 3`, `Surface 2`, `Divider`, `Shadow`, `Accent 4`, `Surface 3`, `Muted 2`, `Border 2`) per swatch card (with **Auto Roles** reset) to customize `Example Scene` live.
 - **Save & Load Presets (V 0.0.2)**: Persist extraction settings, modifiers, and optional palettes locally in `~/.local/share/imagethemeextractor/presets/` (or `$XDG_DATA_HOME/imagethemeextractor/presets/`). Presets from the old `~/.imagethemeextractor/presets/` folder are copied over once, on first launch.
 - **Independent Load & Export Folders**: The **Load Image** and **Export** dialogs each remember their own last-used folder, across app restarts (stored in `~/.local/share/imagethemeextractor/settings.json`).
-- **Theme Mode Bias (V 0.0.2)**: Three-way **Bias** toggle (`Off`, `Light`, `Dark`) to steer extraction and `Background` / `Text` role assignment toward light-mode or dark-mode themes.
+- **Theme Mode Bias (V 0.0.2)**: Three-way **Bias** toggle (`Off`, `Light`, `Dark`) to steer extraction and `Background` / `Text` role assignment toward light-mode or dark-mode themes. Choosing `Light` or `Dark` also adds `_light` or `_dark` to the theme name (and `Off` removes it); the CLI does the same for its default name, but uses `--theme-name` exactly as given.
 
 ## Setup & Usage
 

@@ -21,6 +21,7 @@ from .core.models import (
     ThemeBias,
 )
 from .core.modifiers import apply_modifiers
+from .core.theme_names import apply_bias_suffix
 from .core.theme_roles import active_roles_for_count, assign_theme_roles
 
 FORMATS = {"json-rgb": ExportFormat.JSON_RGB, "json-hex": ExportFormat.JSON_HEX,
@@ -51,7 +52,10 @@ def main(argv=None):
     inputs.add_argument("--palette", nargs="+", help="Raw hex swatches from a saved palette")
     parser.add_argument("--destination", type=Path, required=True, help="Output file path")
     parser.add_argument("--format", choices=FORMATS, help="Defaults to the destination extension (.json uses RGB)")
-    parser.add_argument("--theme-name", help="Defaults to the source filename stem")
+    parser.add_argument(
+        "--theme-name",
+        help="Defaults to the source filename stem (or 'theme'), with _light/_dark added for --bias",
+    )
     parser.add_argument("--colors", type=int, choices=range(MIN_COLORS, MAX_COLORS + 1))
     parser.add_argument("--weights", nargs=3, type=float, default=(1, 1, 1),
                         metavar=("DOMINANT", "DISPARATE", "GRADIENT"))
@@ -103,7 +107,10 @@ def main(argv=None):
                 raw = extract_palette(image, config, locks, keep_mask=mask).raw_colors
         colors = apply_modifiers(raw, ModifierConfig(*values))
         roles = args.roles or assign_theme_roles(colors, config.theme_bias).role_by_index
-        name = args.theme_name if args.theme_name is not None else (args.source.stem if args.source else "theme")
+        if args.theme_name is not None:
+            name = args.theme_name
+        else:
+            name = apply_bias_suffix(args.source.stem if args.source else "theme", ThemeBias(args.bias))
         fmt = args.format or {".css": "css", ".py": "python"}.get(args.destination.suffix.lower(), "json-rgb")
         output = export_palette(colors, FORMATS[fmt], roles, name)
         args.destination.write_text(output + "\n", encoding="utf-8")

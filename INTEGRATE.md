@@ -721,18 +721,18 @@ If you prefer not to embed conversion code:
 
 ## 5. Light and dark variants
 
-> **Note:** Automatic `_light` / `_dark` theme-name suffixes are **new (added in a pending change)**. Older exports and themes exported with Bias set to `Off` do not carry a suffix.
+> **Note:** Automatic `_light` / `_dark` theme-name suffixes are **new** (added in December 2026). Older exports, themes exported with Bias set to `Off`, and themes given an explicit name may not carry a suffix.
 
 ### Naming convention
 
-When **Bias** is set to `Light` or `Dark` in the GUI (or `--bias light` / `--bias dark` for default CLI names), ImageThemeExtractor strips any existing trailing `_light` or `_dark` suffix (case-insensitive) from the theme name and appends `_light` or `_dark`. When Bias is `Off`, no suffix is added.
+The theme name follows the **Bias** setting. ImageThemeExtractor removes every trailing `_light` / `_dark` group from the name (case-insensitive, at the end only; `darkroom` and `sunset-dark` are left alone), then appends `_light` for Bias `Light`, `_dark` for Bias `Dark`, and nothing for `Off`. The rule is idempotent, so a generated name never ends in two suffixes. In the GUI it applies when Bias changes, when a photo or preset seeds the name, and on Reset. A name typed by hand keeps everything except its trailing suffix. In the CLI it applies only to the default name (source file stem, or `theme`); a name passed with `--theme-name` is used exactly as given, so it may lack a suffix or carry one that does not match the bias.
 
 ### Pairing light and dark themes
 
 Given a collection of loaded themes:
 
 1. Check whether `name` ends with `_light` or `_dark` (case-insensitive, matching `_(light|dark)$` at the end of the string only).
-2. If it matches, strip that single trailing suffix to obtain `base` and record the variant (`light` or `dark`). Themes sharing the same `base` (for example, `alpine_light` and `alpine_dark`) form a light/dark pair.
+2. If it matches, strip the trailing suffix to obtain `base` and record the variant (`light` or `dark`). Names produced by ImageThemeExtractor never end in two suffixes. For hand-written names such as `x_light_dark`, the last suffix decides the variant. Themes sharing the same `base` (for example, `alpine_light` and `alpine_dark`) form a light/dark pair.
 3. If `name` has no suffix, its polarity is unspecified: classify it by Background OKLCH lightness—`L(background) < 0.5` is **dark**, otherwise **light** (the same threshold used by ImageThemeExtractor).
 
 A light/dark pair consists of two independent themes; switching appearance modes swaps one theme for the other rather than blending colors between them.
