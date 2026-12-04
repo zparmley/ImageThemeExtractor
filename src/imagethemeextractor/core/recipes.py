@@ -29,6 +29,7 @@ from imagethemeextractor.core.models import (
     ModifierConfig,
     ThemeBias,
 )
+from imagethemeextractor.core.theme_names import apply_bias_suffix
 from imagethemeextractor.core.theme_roles import active_roles_for_count
 
 RECIPE_KIND = "imagethemeextractor.recipe"
@@ -185,10 +186,12 @@ class Recipe:
         return dict(self.locks)
 
     def effective_theme_name(self) -> str:
-        """Stored name exactly as given, else the CLI default (source stem or 'theme')."""
+        """Stored name exactly as given, else the CLI default: source stem (or 'theme')
+        with the bias suffix (`_light` / `_dark`)."""
         if self.theme_name is not None:
             return self.theme_name
-        return self.source.stem if self.source is not None else "theme"
+        stem = self.source.stem if self.source is not None else "theme"
+        return apply_bias_suffix(stem, self.theme_bias)
 
     def effective_format(self) -> str:
         return self.format or format_for_destination(self.destination)

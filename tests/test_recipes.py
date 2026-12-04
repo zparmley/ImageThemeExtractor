@@ -203,3 +203,12 @@ def test_absolute_path_when_no_relative_path_is_possible(tmp_path: Path, monkeyp
 )
 def test_default_recipe_filename(name: str, expected: str) -> None:
     assert default_recipe_filename(name) == expected
+
+
+def test_default_theme_name_gets_bias_suffix_but_stored_name_is_exact(tmp_path: Path) -> None:
+    dark = Recipe.from_dict(_minimal(theme_bias="dark"), base_dir=tmp_path)
+    assert dark.effective_theme_name() == "a_dark"
+    palette = Recipe.from_dict(_minimal(source=None, palette=["111111", "eeeeee"], theme_bias="light"))
+    assert palette.effective_theme_name() == "theme_light"
+    stored = Recipe.from_dict(_minimal(theme_bias="dark", theme_name="plain"), base_dir=tmp_path)
+    assert stored.effective_theme_name() == "plain"

@@ -476,6 +476,41 @@ Added the `imagethemeextractor.cli` entry point and a `CLI Command` dialog besid
 - `src/imagethemeextractor/ui/main_window.py`, `ui/widgets/results_panel.py` — Added command generation and the copy dialog.
 - `tests/test_ui_smoke.py`, `README.md` — Added an export reproduction test and command-line usage.
 
+## 2026-12-04.0 Theme name follows the Bias setting
+
+Author: claude-code/claude-opus-5-5
+Areas: ui, cli, tests, docs
+
+### Summary
+
+The theme name now carries a `_light` or `_dark` suffix that follows the **Bias** toggle. One pure helper rewrites the suffix. The GUI uses it on Bias clicks, image load, reset, and preset load. The CLI uses it for the default name only.
+
+### Outcomes
+
+- Added `apply_bias_suffix(name, bias)`: strips all trailing `_light`/`_dark` groups (case-insensitive), then adds the suffix for the bias. Off adds nothing. Names with nothing left after stripping are returned unchanged.
+- The Theme Name field, the Example Scene title, and the default export file name follow Bias changes in the GUI.
+- The CLI default name (source stem or `theme`) gets the `--bias` suffix. An explicit `--theme-name` is used exactly as given.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (145 passed).
+
+### Decisions
+
+- **D-024**: `MainWindow.set_theme_bias` also rewrites the name suffix. As a result, applying a preset while an image is loaded keeps the image-based name and changes only its suffix, and **Reset** removes the suffix. — The name must follow the Bias buttons on every path that changes them. (Rejected: rewriting only the no-image preset path.)
+- **D-025**: Rewrite the name only when the bias actually changes (`MainWindow._applied_bias`). — `QButtonGroup.buttonClicked` also fires for the already-checked button, and that click must not change a hand-typed name.
+- **D-026**: Bias clicks also rewrite hand-typed names, but only the trailing suffix changes. — This follows the task's stated default.
+
+### Findings
+
+- An image file whose name already ends in `_dark`/`_light` is seeded without that suffix while Bias is Off (for example `sunset_dark.jpg` gives `sunset`). This follows from "Off gives the base name".
+- `MainWindow.cli_command` always passes `--theme-name`, so copied CLI commands still reproduce the displayed export exactly.
+
+### Changelog
+
+- `src/imagethemeextractor/core/theme_names.py` — New `apply_bias_suffix` and `BIAS_SUFFIXES`.
+- `src/imagethemeextractor/ui/main_window.py` — `_applied_bias`, `_apply_bias_to_theme_name`, the `_on_bias_changed` guard, `set_theme_bias`, and the name seeding in `load_image`, `reset_settings`, and `apply_preset_by_name`.
+- `src/imagethemeextractor/cli.py` — The default theme name gets the bias suffix; updated the `--theme-name` help.
+- `tests/test_theme_names.py`, `tests/test_cli.py`, `tests/test_ui_smoke.py` — Helper, CLI, and GUI tests.
+- `README.md` — One sentence on the suffix under **Theme Mode Bias**.
+
 ## 2026-12-04.1 Add recipe files (Save/Open Recipe, CLI --recipe)
 
 Author: claude-code/claude-opus-5-5
@@ -490,7 +525,8 @@ Added **recipes**: portable JSON files that describe one complete theme run (sou
 - `Recipe` model with validation, `schema_version` 1, and `kind` `imagethemeextractor.recipe`. Paths are written relative to the recipe file and resolved against its folder.
 - CLI `--recipe` with override rules. `--exclude-background` is now `--exclude-background/--no-exclude-background`.
 - GUI **Open Recipe…** and **Save Recipe…** next to **Load Photo** in Extract Settings. Opening a recipe waits for background detection when needed, offers to locate a missing photo, and restores the export path.
-- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (150 passed).
+- Merged `main` after the Bias-suffix change (2026-12-04.0). A recipe without `theme_name` uses `apply_bias_suffix` through `Recipe.effective_theme_name`. A stored `theme_name` is used exactly, in the CLI and when opening in the GUI.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (209 passed).
 
 ### Decisions
 

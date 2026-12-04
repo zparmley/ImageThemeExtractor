@@ -129,7 +129,10 @@ def main(argv=None):
     inputs.add_argument("--palette", nargs="+", help="Raw hex swatches from a saved palette")
     parser.add_argument("--destination", type=Path, help="Output file path (required without --recipe)")
     parser.add_argument("--format", choices=FORMATS, help="Defaults to the destination extension (.json uses RGB)")
-    parser.add_argument("--theme-name", help="Defaults to the source filename stem")
+    parser.add_argument(
+        "--theme-name",
+        help="Defaults to the source filename stem (or 'theme'), with _light/_dark added for --bias",
+    )
     parser.add_argument("--colors", type=int, choices=range(MIN_COLORS, MAX_COLORS + 1))
     parser.add_argument("--weights", nargs=3, type=float, default=None,
                         metavar=("DOMINANT", "DISPARATE", "GRADIENT"), help="Defaults to 1 1 1")

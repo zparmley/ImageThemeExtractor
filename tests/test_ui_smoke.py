@@ -778,6 +778,92 @@ def test_color_exclusion_dropper_thresholds_and_cli(qapp, tmp_path):
     win.close()
 
 
+def test_bias_buttons_update_theme_name(
+    qapp: QApplication,
+    tmp_path: Path,
+    sample_image_path: Path,
+) -> None:
+    win = MainWindow(preset_dir=tmp_path)
+    panel = win.results_panel
+    assert win.load_image(sample_image_path)
+    assert panel.theme_name == "alpine_kayak"
+
+    win.bias_buttons[ThemeBias.LIGHT].click()
+    qapp.processEvents()
+    assert panel.theme_name == "alpine_kayak_light"
+    win.bias_buttons[ThemeBias.DARK].click()
+    qapp.processEvents()
+    assert panel.theme_name == "alpine_kayak_dark"
+    assert win.example_scene._headline.text() == "alpine_kayak_dark"
+    assert Path(panel.default_export_path()).name.startswith("alpine_kayak_dark.")
+    win.bias_buttons[ThemeBias.OFF].click()
+    qapp.processEvents()
+    assert panel.theme_name == "alpine_kayak"
+    assert win.example_scene._headline.text() == "alpine_kayak"
+
+    # Clicking the already-active button leaves a hand-typed name alone.
+    win.bias_buttons[ThemeBias.DARK].click()
+    panel.theme_name_edit.setText("custom")
+    win.bias_buttons[ThemeBias.DARK].click()
+    qapp.processEvents()
+    assert panel.theme_name == "custom"
+    win.bias_buttons[ThemeBias.LIGHT].click()
+    qapp.processEvents()
+    assert panel.theme_name == "custom_light"
+
+    # Loading an image with Dark active seeds the name with the suffix.
+    win.bias_buttons[ThemeBias.DARK].click()
+    assert win.load_image(sample_image_path)
+    assert panel.theme_name == "alpine_kayak_dark"
+
+    # Reset returns Bias to Off and removes the suffix.
+    win.reset_button.click()
+    qapp.processEvents()
+    assert win.current_theme_bias() is ThemeBias.OFF
+    assert panel.theme_name == "alpine_kayak"
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_dark_preset_loads_with_dark_suffix(
+    qapp: QApplication,
+    tmp_path: Path,
+    sample_image_path: Path,
+) -> None:
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.load_image(sample_image_path)
+    win.bias_buttons[ThemeBias.DARK].click()
+    win.extract_button.click()
+    qapp.processEvents()
+    win.save_preset_by_name("sunset")
+    win.save_preset_by_name("dusk_light")
+
+    # No image loaded: the preset name is normalized to the preset's bias.
+    win2 = MainWindow(preset_dir=tmp_path)
+    assert win2.apply_preset_by_name("sunset")
+    qapp.processEvents()
+    assert win2.results_panel.theme_name == "sunset_dark"
+    assert win2.example_scene._headline.text() == "sunset_dark"
+    assert win2.apply_preset_by_name("dusk_light")
+    qapp.processEvents()
+    assert win2.results_panel.theme_name == "dusk_dark"
+
+    # Image loaded: the image-based name is kept and its suffix follows the preset's bias.
+    win.bias_buttons[ThemeBias.OFF].click()
+    assert win.results_panel.theme_name == "alpine_kayak"
+    assert win.apply_preset_by_name("sunset")
+    qapp.processEvents()
+    assert win.current_theme_bias() is ThemeBias.DARK
+    assert win.results_panel.theme_name == "alpine_kayak_dark"
+
+    for w in (win, win2):
+        w.close()
+        w.deleteLater()
+    qapp.processEvents()
+
+
 def _wait_for_detection(win: MainWindow) -> None:
     from time import monotonic
 
@@ -962,6 +1048,27 @@ def test_open_palette_recipe_unloads_image(qapp, tmp_path, sample_image_path):
     assert win.results_panel.theme_name == "pal"
     assert "--palette" in win.cli_command()
     assert win.results_panel.default_export_path() == str(tmp_path / "pal.json")
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_open_recipe_keeps_stored_theme_name_with_bias(qapp, tmp_path, sample_image_path):
+    from imagethemeextractor.core.recipes import Recipe, save_recipe
+
+    recipe_path = save_recipe(
+        Recipe(destination=tmp_path / "plain.json", source=sample_image_path, num_colors=3,
+               theme_bias=ThemeBias.DARK, theme_name="plain"),
+        tmp_path / "plain.recipe.json",
+    )
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.open_recipe(recipe_path)
+    assert win.current_theme_bias() is ThemeBias.DARK
+    assert win.results_panel.theme_name == "plain"
+    # A later Bias click still applies the suffix rule.
+    win.bias_buttons[ThemeBias.LIGHT].click()
+    assert win.results_panel.theme_name == "plain_light"
 
     win.close()
     win.deleteLater()
