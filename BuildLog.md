@@ -475,3 +475,38 @@ Added the `imagethemeextractor.cli` entry point and a `CLI Command` dialog besid
 - `src/imagethemeextractor/cli.py`, `pyproject.toml` — Added the CLI and console entry point.
 - `src/imagethemeextractor/ui/main_window.py`, `ui/widgets/results_panel.py` — Added command generation and the copy dialog.
 - `tests/test_ui_smoke.py`, `README.md` — Added an export reproduction test and command-line usage.
+
+## 2026-12-04.0 Theme name follows the Bias setting
+
+Author: claude-code/claude-opus-5-5
+Areas: ui, cli, tests, docs
+
+### Summary
+
+The theme name now carries a `_light` or `_dark` suffix that follows the **Bias** toggle. One pure helper rewrites the suffix. The GUI uses it on Bias clicks, image load, reset, and preset load. The CLI uses it for the default name only.
+
+### Outcomes
+
+- Added `apply_bias_suffix(name, bias)`: strips all trailing `_light`/`_dark` groups (case-insensitive), then adds the suffix for the bias. Off adds nothing. Names with nothing left after stripping are returned unchanged.
+- The Theme Name field, the Example Scene title, and the default export file name follow Bias changes in the GUI.
+- The CLI default name (source stem or `theme`) gets the `--bias` suffix. An explicit `--theme-name` is used exactly as given.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (145 passed).
+
+### Decisions
+
+- **D-024**: `MainWindow.set_theme_bias` also rewrites the name suffix. As a result, applying a preset while an image is loaded keeps the image-based name and changes only its suffix, and **Reset** removes the suffix. — The name must follow the Bias buttons on every path that changes them. (Rejected: rewriting only the no-image preset path.)
+- **D-025**: Rewrite the name only when the bias actually changes (`MainWindow._applied_bias`). — `QButtonGroup.buttonClicked` also fires for the already-checked button, and that click must not change a hand-typed name.
+- **D-026**: Bias clicks also rewrite hand-typed names, but only the trailing suffix changes. — This follows the task's stated default.
+
+### Findings
+
+- An image file whose name already ends in `_dark`/`_light` is seeded without that suffix while Bias is Off (for example `sunset_dark.jpg` gives `sunset`). This follows from "Off gives the base name".
+- `MainWindow.cli_command` always passes `--theme-name`, so copied CLI commands still reproduce the displayed export exactly.
+
+### Changelog
+
+- `src/imagethemeextractor/core/theme_names.py` — New `apply_bias_suffix` and `BIAS_SUFFIXES`.
+- `src/imagethemeextractor/ui/main_window.py` — `_applied_bias`, `_apply_bias_to_theme_name`, the `_on_bias_changed` guard, `set_theme_bias`, and the name seeding in `load_image`, `reset_settings`, and `apply_preset_by_name`.
+- `src/imagethemeextractor/cli.py` — The default theme name gets the bias suffix; updated the `--theme-name` help.
+- `tests/test_theme_names.py`, `tests/test_cli.py`, `tests/test_ui_smoke.py` — Helper, CLI, and GUI tests.
+- `README.md` — One sentence on the suffix under **Theme Mode Bias**.
