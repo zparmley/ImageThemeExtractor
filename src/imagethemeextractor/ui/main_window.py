@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shlex
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +34,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from imagethemeextractor.cli import FORMATS
 from imagethemeextractor.core.app_paths import default_settings_path
 from imagethemeextractor.core.background import NoSubjectFound, detect_foreground
 from imagethemeextractor.core.color_exclusions import (
@@ -41,6 +42,7 @@ from imagethemeextractor.core.color_exclusions import (
     combine_keep_masks,
     keep_mask_from_oklab,
 )
+from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.exporters import ExportFormat
 from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import (
@@ -59,6 +61,14 @@ from imagethemeextractor.core.models import (
 from imagethemeextractor.core.modifiers import apply_modifiers
 from imagethemeextractor.core.presets import PresetStore, ThemePreset
 from imagethemeextractor.core.recent_dirs import EXPORT_DIR, LOAD_DIR, RecentDirs
+from imagethemeextractor.core.recipes import (
+    FORMAT_KEYS,
+    Recipe,
+    default_recipe_filename,
+    load_recipe,
+    recipe_cli_args,
+    save_recipe,
+)
 from imagethemeextractor.core.theme_roles import (
     assign_theme_roles,
     build_theme_assignment,
@@ -139,6 +149,8 @@ class MainWindow(QMainWindow):
         self._custom_role_by_index: list[str] | None = None
         self._current_assignment: ThemeAssignment | None = None
         self._current_modified_colors: list[RGB] = []
+        self._seed = 42
+        self._pending_recipe: Recipe | None = None
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -210,6 +222,7 @@ class MainWindow(QMainWindow):
         results_layout.setContentsMargins(10, 10, 10, 10)
         self.results_panel = ResultsPanelWidget()
         self.results_panel.cli_button.clicked.connect(self.show_cli_command)
+        self.results_panel.save_recipe_button.clicked.connect(self._prompt_save_recipe)
         self.results_panel.colorCopied.connect(self._on_color_copied)
         self.results_panel.paletteCopied.connect(self._on_palette_copied)
         self.results_panel.paletteExported.connect(self._on_palette_exported)
@@ -358,6 +371,10 @@ class MainWindow(QMainWindow):
         self.load_button = QPushButton("Load Photo")
         self.load_button.clicked.connect(self._open_file_dialog)
 
+        self.open_recipe_button = QPushButton("Open Recipe…")
+        self.open_recipe_button.setToolTip("Restore a saved recipe: image, settings, roles, name, and export path")
+        self.open_recipe_button.clicked.connect(self._open_recipe_dialog)
+
         self.reset_button = QPushButton("Reset")
         self.reset_button.clicked.connect(self.reset_settings)
 
@@ -367,6 +384,7 @@ class MainWindow(QMainWindow):
         self.extract_button.clicked.connect(self.extract_current_image)
 
         btn_row.addWidget(self.load_button)
+        btn_row.addWidget(self.open_recipe_button)
         btn_row.addStretch(1)
         btn_row.addWidget(self.reset_button)
         btn_row.addStretch(1)
@@ -419,6 +437,7 @@ class MainWindow(QMainWindow):
         return ExtractionConfig(
             num_colors=int(self.color_count_spin.value()),
             weights=self.ternary_picker.weights,
+            seed=self._seed,
             theme_bias=self.current_theme_bias(),
         )
 
@@ -584,6 +603,8 @@ class MainWindow(QMainWindow):
         self._image_path = resolved
         self._pil_image = img
         self._image_revision += 1
+        self._seed = 42
+        self._pending_recipe = None
         self._mask_pool.clear()
         self._detecting = False
         self._foreground_mask = None
@@ -708,6 +729,13 @@ class MainWindow(QMainWindow):
             self._refresh_mask_preview()
             if mask is not None and self.extract_button.isEnabled():
                 self.statusBar().showMessage("Click Extract to update the palette")
+        recipe, self._pending_recipe = self._pending_recipe, None
+        if recipe is not None and self.exclude_background.isChecked():
+            if mask is None:
+                self.statusBar().showMessage(f"Could not finish opening the recipe: {error}")
+                QMessageBox.warning(self, "Open Recipe", f"Could not finish opening the recipe.\n{error}")
+            else:
+                self._finish_open_recipe(recipe)
 
     def _on_color_exclusions_changed(self) -> None:
         self._refresh_mask_preview()
@@ -798,6 +826,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Restored automatic semantic roles", 2500)
 
     def reset_settings(self) -> None:
+        self._pending_recipe = None
+        self._seed = 42
         self._cancel_color_picking()
         self.color_exclusions.clear()
         self.exclude_background.setChecked(False)
@@ -814,34 +844,220 @@ class MainWindow(QMainWindow):
             self._refresh_modified_palette()
         self.statusBar().showMessage("Reset extraction settings, locks, roles, and modifiers to defaults")
 
+    def current_recipe(self) -> Recipe | None:
+        """The displayed export as a recipe: settings at extraction time plus current roles,
+        modifiers, name, format, and export path. CLI Command and Save Recipe both use it."""
+        if self._raw_result is None:
+            return None
+        config = self._raw_result.config
+        panel = self.results_panel
+        fmt = next(key for key, value in FORMAT_KEYS.items() if value == panel.selected_format())
+        common = dict(
+            destination=Path(panel.default_export_path()),
+            num_colors=config.num_colors,
+            seed=config.seed,
+            theme_bias=config.theme_bias,
+            weights=config.weights,
+            modifiers=self.current_modifier_config(),
+            roles=tuple(panel.current_roles),
+            theme_name=panel.theme_name or "theme",
+            format=fmt,
+        )
+        if self._image_path is None:
+            return Recipe(palette=tuple(self._raw_result.raw_colors), **common)
+        return Recipe(
+            source=self._image_path,
+            exclude_background=self._extracted_with_mask,
+            exclude_colors=tuple(self._extracted_exclusions),
+            locks=tuple(sorted(self._extraction_locks.items())),
+            **common,
+        )
+
     def cli_command(self) -> str:
         """Describe the displayed export, including the settings used at extraction time."""
-        if self._raw_result is None:
+        recipe = self.current_recipe()
+        if recipe is None:
             return ""
-        config = self._raw_result.config
-        args = ["imagethemeextractor.cli"]
-        if self._image_path is None:
-            args += ["--palette", *(bytes(rgb).hex() for rgb in self._raw_result.raw_colors)]
-        else:
-            args += ["--source", _format_cli_path(self._image_path), "--colors", str(config.num_colors),
-                     "--seed", str(config.seed), "--bias", config.theme_bias.value, "--weights",
-                     str(config.weights.dominant), str(config.weights.disparate), str(config.weights.gradient)]
-            if self._extracted_with_mask:
-                args.append("--exclude-background")
-            for excl in self._extracted_exclusions:
-                args += ["--exclude-color", f"{bytes(excl.color).hex()}:{excl.threshold:g}"]
-            for idx, rgb in sorted(self._extraction_locks.items()):
-                args += ["--lock", f"{idx + 1}={bytes(rgb).hex()}"]
-        modifiers = self.current_modifier_config()
-        for field in ("warmth", "saturation", "lightness", "depth"):
-            args += ["--" + field, str(getattr(modifiers, field))]
-        panel = self.results_panel
-        fmt = next(key for key, value in FORMATS.items() if value == panel.selected_format())
-        args += ["--roles", *panel.current_roles, "--theme-name=" + (panel.theme_name or "theme"),
-                 "--format", fmt, "--destination", _format_cli_path(Path(panel.default_export_path()))]
+        args = ["imagethemeextractor.cli", *recipe_cli_args(recipe, _format_cli_path)]
         if os.name == "nt":
             return args[0] + " " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args[1:])
         return shlex.join(args)
+
+    def _prompt_save_recipe(self) -> None:
+        if self._raw_result is None:
+            return
+        folder = self.default_export_dir() or Path.home()
+        start = folder / default_recipe_filename(self.results_panel.theme_name)
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Save Recipe", str(start), "Recipe Files (*.recipe.json *.json);;All Files (*)"
+        )
+        if not file_path:
+            return
+        try:
+            self.save_recipe_to(file_path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Save Recipe Failed", str(exc))
+
+    def save_recipe_to(self, path: str | Path) -> Path:
+        recipe = self.current_recipe()
+        if recipe is None:
+            raise ValueError("Extract a palette before saving a recipe")
+        recipe = dataclasses.replace(
+            recipe,
+            result_colors=tuple(
+                zip(self.results_panel.current_roles, (rgb_to_hex(c) for c in self.results_panel.current_colors))
+            ),
+            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        )
+        saved = save_recipe(recipe, path)
+        self.recent_dirs.set(EXPORT_DIR, saved.parent)
+        self.statusBar().showMessage(f"Saved recipe {saved.name}", 3000)
+        return saved
+
+    def _open_recipe_dialog(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Recipe",
+            str(self.default_open_dir()),
+            "Recipe Files (*.recipe.json *.json);;All Files (*)",
+        )
+        if file_path:
+            self.open_recipe(file_path)
+
+    def _locate_missing_image(self, missing: Path) -> Path | None:
+        answer = QMessageBox.question(
+            self,
+            "Image Not Found",
+            f"The recipe's image was not found:\n{missing}\n\nLocate it?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return None
+        start = missing.parent
+        while not start.is_dir() and start != start.parent:
+            start = start.parent
+        if not start.is_dir():
+            start = self.default_open_dir()
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Locate {missing.name}",
+            str(start),
+            "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.gif)",
+        )
+        return Path(file_path) if file_path else None
+
+    def _unload_image(self) -> None:
+        self._image_path = None
+        self._pil_image = None
+        self._image_revision += 1
+        self._seed = 42
+        self._pending_recipe = None
+        self._mask_pool.clear()
+        self._detecting = False
+        self._foreground_mask = None
+        self._foreground_error = ""
+        self._preview_oklab = None
+        self._extracted_with_mask = False
+        self._extracted_exclusions = []
+        self._extraction_locks = {}
+        self._cancel_color_picking()
+        self.color_exclusions.clear()
+        self.exclude_background.blockSignals(True)
+        self.exclude_background.setChecked(False)
+        self.exclude_background.blockSignals(False)
+        self.exclude_background.setEnabled(False)
+        self.pick_exclude_button.setEnabled(False)
+        self.clear_exclusions_button.setVisible(False)
+        self.mask_status.clear()
+        self._raw_result = None
+        self._locked_raw_colors.clear()
+        self._custom_role_by_index = None
+        self._current_assignment = None
+        self._current_modified_colors = []
+        self.image_view.clear()
+        self.example_scene.clear()
+        self.results_panel.clear()
+        self.extract_button.setEnabled(False)
+
+    def open_recipe(self, path: str | Path) -> bool:
+        """Restore a recipe: image or palette, controls, extraction, roles, name, format, export path."""
+        recipe_path = Path(path)
+        try:
+            recipe = load_recipe(recipe_path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Open Recipe Failed", f"Could not open {recipe_path.name}:\n{exc}")
+            return False
+
+        if recipe.source is not None:
+            source = recipe.source
+            if not source.is_file():
+                located = self._locate_missing_image(source)
+                if located is None:
+                    self.statusBar().showMessage(f"Recipe image not found: {source}")
+                    return False
+                recipe = dataclasses.replace(recipe, source=located)
+            if not self.load_image(recipe.source):
+                return False
+        else:
+            self._unload_image()
+
+        self.color_count_spin.setValue(recipe.num_colors)
+        self.ternary_picker.set_weights(recipe.weights, emit_signal=False)
+        self.set_theme_bias(recipe.theme_bias)
+        self._seed = recipe.seed
+        self._set_modifier_sliders(recipe.modifiers)
+        self.color_exclusions.clear()
+        for exclusion in recipe.exclude_colors:
+            self.color_exclusions.add_exclusion(exclusion.color, exclusion.threshold)
+        self._locked_raw_colors = recipe.lock_map
+        self._custom_role_by_index = None
+
+        if recipe.source is not None:
+            self.exclude_background.setChecked(recipe.exclude_background)
+            if self._detecting:
+                self._pending_recipe = recipe
+                self.statusBar().showMessage(
+                    "Finding subject… the recipe finishes opening when detection completes"
+                )
+                return True
+        return self._finish_open_recipe(recipe)
+
+    def _finish_open_recipe(self, recipe: Recipe) -> bool:
+        if recipe.source is not None:
+            self.extract_current_image()
+            if self._raw_result is None:
+                message = self.mask_status.text() or "Extraction failed."
+                self.statusBar().showMessage(f"Could not extract the recipe's palette: {message}")
+                QMessageBox.warning(self, "Open Recipe", f"Could not extract the recipe's palette.\n{message}")
+                return False
+        else:
+            assert recipe.palette is not None
+            self._raw_result = PaletteResult(
+                raw_colors=list(recipe.palette),
+                prominences=[0.0] * len(recipe.palette),
+                config=recipe.extraction_config,
+            )
+            self._extraction_locks = {}
+            self._extracted_with_mask = False
+            self._extracted_exclusions = []
+            self._refresh_modified_palette()
+
+        # Keep automatic roles when they already match, so a later Bias click still reassigns them.
+        if (
+            recipe.roles is not None
+            and self._current_assignment is not None
+            and list(recipe.roles) != list(self._current_assignment.role_by_index)
+        ):
+            self._custom_role_by_index = list(recipe.roles)
+            self._refresh_modified_palette()
+
+        panel = self.results_panel
+        if recipe.format is not None:
+            panel.set_selected_format(FORMAT_KEYS[recipe.format])
+        # The stored name is used exactly; it is set after the bias and image so nothing rewrites it.
+        panel.set_theme_name(recipe.effective_theme_name())
+        panel.set_export_path_override(recipe.destination)
+        self.statusBar().showMessage(f"Opened recipe ({recipe.num_colors} colors)", 3000)
+        return True
 
     def show_cli_command(self) -> None:
         dialog = QDialog(self)

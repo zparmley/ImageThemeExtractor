@@ -177,6 +177,7 @@ class ResultsPanelWidget(QWidget):
         self._roles: list[str] = []
         self._cards: list[ColorCardWidget] = []
         self._export_dir_provider: Callable[[], Path | None] = lambda: None
+        self._export_path_override: Path | None = None
         self._copy_reset_timer = QTimer(self)
         self._copy_reset_timer.setSingleShot(True)
         self._copy_reset_timer.timeout.connect(lambda: self.copy_button.setText("Copy"))
@@ -195,6 +196,7 @@ class ResultsPanelWidget(QWidget):
         self.theme_name_edit = QLineEdit()
         self.theme_name_edit.setPlaceholderText("Theme name...")
         self.theme_name_edit.textChanged.connect(self.themeNameChanged.emit)
+        self.theme_name_edit.textChanged.connect(self._clear_export_path_override)
         name_row.addWidget(name_lbl)
         name_row.addWidget(self.theme_name_edit, stretch=1)
         layout.addLayout(name_row)
@@ -234,6 +236,7 @@ class ResultsPanelWidget(QWidget):
         for fmt in ExportFormat:
             self.export_combo.addItem(fmt.value, fmt.value)
         self.export_combo.setEnabled(False)
+        self.export_combo.currentIndexChanged.connect(self._clear_export_path_override)
         export_bar.addWidget(self.export_combo)
 
         self.copy_button = QPushButton("Copy")
@@ -250,6 +253,10 @@ class ResultsPanelWidget(QWidget):
         self.cli_button = QPushButton("CLI Command")
         self.cli_button.setEnabled(False)
         export_bar.addWidget(self.cli_button)
+        self.save_recipe_button = QPushButton("Save Recipe…")
+        self.save_recipe_button.setEnabled(False)
+        self.save_recipe_button.setToolTip("Save the source, settings, and export path as a recipe file")
+        export_bar.addWidget(self.save_recipe_button)
 
         layout.addLayout(export_bar)
 
@@ -280,6 +287,18 @@ class ResultsPanelWidget(QWidget):
     def set_export_dir_provider(self, provider: Callable[[], Path | None]) -> None:
         """Compute the Export dialog's starting folder each time the dialog opens."""
         self._export_dir_provider = provider
+
+    def set_export_path_override(self, path: Path | None) -> None:
+        """Use `path` as the export path until the theme name or format changes."""
+        self._export_path_override = Path(path) if path is not None else None
+
+    def _clear_export_path_override(self, *_args: object) -> None:
+        self._export_path_override = None
+
+    def set_selected_format(self, fmt: ExportFormat) -> None:
+        index = self.export_combo.findData(fmt.value)
+        if index >= 0:
+            self.export_combo.setCurrentIndex(index)
 
     def selected_format(self) -> ExportFormat:
         fmt = self.export_combo.currentData()
@@ -313,6 +332,7 @@ class ResultsPanelWidget(QWidget):
             self.copy_button.setEnabled(False)
             self.export_button.setEnabled(False)
             self.cli_button.setEnabled(False)
+            self.save_recipe_button.setEnabled(False)
             return
 
         self._empty_label.hide()
@@ -346,9 +366,11 @@ class ResultsPanelWidget(QWidget):
         self.copy_button.setEnabled(True)
         self.export_button.setEnabled(True)
         self.cli_button.setEnabled(True)
+        self.save_recipe_button.setEnabled(True)
 
     def clear(self) -> None:
         self.set_palette([], None, None)
+        self._export_path_override = None
 
     def _clear_cards(self) -> None:
         for card in self._cards:
@@ -384,6 +406,8 @@ class ResultsPanelWidget(QWidget):
         return text
 
     def default_export_path(self) -> str:
+        if self._export_path_override is not None:
+            return str(self._export_path_override)
         filename = default_export_filename(self.theme_name, self.selected_format())
         export_dir = self._export_dir_provider()
         if export_dir is not None and export_dir.is_dir():
