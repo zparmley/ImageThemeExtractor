@@ -59,6 +59,7 @@ from imagethemeextractor.core.models import (
 from imagethemeextractor.core.modifiers import apply_modifiers
 from imagethemeextractor.core.presets import PresetStore, ThemePreset
 from imagethemeextractor.core.recent_dirs import EXPORT_DIR, LOAD_DIR, RecentDirs
+from imagethemeextractor.core.theme_names import apply_bias_suffix
 from imagethemeextractor.core.theme_roles import (
     assign_theme_roles,
     build_theme_assignment,
@@ -139,6 +140,7 @@ class MainWindow(QMainWindow):
         self._custom_role_by_index: list[str] | None = None
         self._current_assignment: ThemeAssignment | None = None
         self._current_modified_colors: list[RGB] = []
+        self._applied_bias = ThemeBias.OFF
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -409,8 +411,21 @@ class MainWindow(QMainWindow):
         self.bias_group.blockSignals(True)
         self.bias_buttons[bias].setChecked(True)
         self.bias_group.blockSignals(False)
+        self._applied_bias = bias
+        self._apply_bias_to_theme_name(bias)
+
+    def _apply_bias_to_theme_name(self, bias: ThemeBias) -> None:
+        current = self.results_panel.theme_name_edit.text()
+        updated = apply_bias_suffix(current, bias)
+        if updated != current:
+            self.results_panel.set_theme_name(updated)
 
     def _on_bias_changed(self, _button: QPushButton) -> None:
+        # buttonClicked also fires for the already-checked button; only a real change renames.
+        bias = self.current_theme_bias()
+        if bias is not self._applied_bias:
+            self._applied_bias = bias
+            self._apply_bias_to_theme_name(bias)
         self._custom_role_by_index = None
         if self._raw_result is not None:
             self._refresh_modified_palette()
@@ -523,7 +538,7 @@ class MainWindow(QMainWindow):
                 prominences=[0.0] * len(preset.colors),
                 config=preset.extraction,
             )
-            self.results_panel.set_theme_name(preset.name)
+            self.results_panel.set_theme_name(apply_bias_suffix(preset.name, preset.extraction.theme_bias))
             self._refresh_modified_palette()
             self.statusBar().showMessage(f"Loaded saved palette from preset '{preset.name}'", 3000)
             return True
@@ -605,7 +620,7 @@ class MainWindow(QMainWindow):
         self.image_view.set_pil_image(img)
         self.example_scene.clear()
         self.results_panel.clear()
-        self.results_panel.set_theme_name(resolved.stem)
+        self.results_panel.set_theme_name(apply_bias_suffix(resolved.stem, self.current_theme_bias()))
         self.recent_dirs.set(LOAD_DIR, resolved.parent)
         self.extract_button.setEnabled(True)
         self.statusBar().showMessage(f"Loaded {resolved.name} ({img.width}×{img.height}) — click Extract")
@@ -809,7 +824,7 @@ class MainWindow(QMainWindow):
         self._locked_raw_colors.clear()
         self._custom_role_by_index = None
         if self._image_path is not None:
-            self.results_panel.set_theme_name(self._image_path.stem)
+            self.results_panel.set_theme_name(apply_bias_suffix(self._image_path.stem, self.current_theme_bias()))
         if self._raw_result is not None:
             self._refresh_modified_palette()
         self.statusBar().showMessage("Reset extraction settings, locks, roles, and modifiers to defaults")
