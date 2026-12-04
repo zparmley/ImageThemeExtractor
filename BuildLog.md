@@ -475,3 +475,31 @@ Added the `imagethemeextractor.cli` entry point and a `CLI Command` dialog besid
 - `src/imagethemeextractor/cli.py`, `pyproject.toml` — Added the CLI and console entry point.
 - `src/imagethemeextractor/ui/main_window.py`, `ui/widgets/results_panel.py` — Added command generation and the copy dialog.
 - `tests/test_ui_smoke.py`, `README.md` — Added an export reproduction test and command-line usage.
+
+
+## 2026-12-04.0 Add INTEGRATE.md guide for consuming exported themes
+
+Author: antigravity/gemini-4
+Areas: docs
+
+### Summary
+
+Added `INTEGRATE.md` at the repository root as a self-contained specification for projects and coding agents consuming ImageThemeExtractor themes without access to this codebase. Linked `INTEGRATE.md` from `README.md` under `Documentation` with a single-line edit to avoid merge conflicts with the parallel README audit.
+
+### Outcomes
+
+- Authored `INTEGRATE.md` covering all four export formats (`JSON (RGB)`, `JSON (Hex)`, `Python (RGB)`, `CSS Variables`), clipboard payload differences, all 16 semantic roles across counts 2–16, OKLCH fallback chains, shade and contrast-repair recipes, the pending `_light`/`_dark` naming convention, validation checklists, known format limitations, a copy-paste integration prompt, and reproducible CLI commands.
+- Generated and verified all six CLI example outputs (`alpine_dark` at 6 colors across all four formats, plus 2-color and 16-color JSON Hex) directly against `imagethemeextractor.cli` on commit `1f41718`.
+- Extracted and executed the embedded Python (`resolve_theme`, `parse_theme`) and TypeScript (`resolveTheme`, `parseTheme`, OKLab/OKLCH helpers, shade recipes) code blocks from `INTEGRATE.md` across 30 real CLI exports (counts 2–16, light and dark bias) plus a grayscale theme; Python and TypeScript outputs matched with 0 channel difference and met all contrast and invariance assertions.
+- Added a one-line link to `INTEGRATE.md` under `## Documentation` in `README.md`.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (88 passed, 0 failed); repo is green.
+
+### Decisions
+
+- **D-024**: Document the OKLCH fallback constants (0.04 lightness steps, `t = 0.3` borders, `+120°` hue shift, 4.5:1 AA bisection for fallback `muted`) as recommended defaults rather than format invariants, and document `_light`/`_dark` bias suffixes as a pending change until task #3 merges — Keeps `INTEGRATE.md` accurate to `origin/main` while still giving consumers a complete, tested reference implementation.
+
+### Changelog
+
+- `INTEGRATE.md` — Created self-contained theme integration specification with verified CLI examples and tested Python and TypeScript reference code.
+- `README.md` — Added a link to `INTEGRATE.md` under `Documentation`.
+- `BuildLog.md` — Recorded this session entry.
