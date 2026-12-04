@@ -72,24 +72,24 @@ def _recipe_from_args(args: argparse.Namespace, base: Recipe | None) -> Recipe:
         fields["result_colors"] = None
         fields["created_at"] = None
 
+    old_count = fields.get("num_colors", 4)
     if args.source is not None:
         fields["source"], fields["palette"] = args.source, None
     elif args.palette is not None:
         fields["source"], fields["palette"] = None, tuple(_color(value) for value in args.palette)
         if args.colors is None:
             fields["num_colors"] = len(args.palette)
+        # Detection, exclusions, and locks only apply to images; drop the recipe's values.
+        fields["exclude_background"], fields["exclude_colors"], fields["locks"] = False, (), ()
     if args.destination is not None:
         fields["destination"] = args.destination
-
-    old_count = fields.get("num_colors", 4)
     if args.colors is not None:
         fields["num_colors"] = args.colors
-        if base is not None and args.colors != old_count:
-            # Same as the GUI: a new color count drops custom roles and out-of-range locks.
-            if args.roles is None:
-                fields["roles"] = None
-            if args.lock is None:
-                fields["locks"] = tuple((i, rgb) for i, rgb in fields.get("locks", ()) if i < args.colors)
+    new_count = fields.get("num_colors", 4)
+    if base is not None and new_count != old_count:
+        # Same as the GUI: a new color count drops custom roles and out-of-range locks.
+        fields["roles"] = None
+        fields["locks"] = tuple((i, rgb) for i, rgb in fields.get("locks", ()) if i < new_count)
     if args.weights is not None:
         fields["weights"] = DistributionWeights(*args.weights)
     if args.bias is not None:
