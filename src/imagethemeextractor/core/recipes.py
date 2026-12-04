@@ -15,7 +15,8 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.exporters import ExportFormat, export_palette
