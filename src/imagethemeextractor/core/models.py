@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
@@ -10,6 +11,7 @@ RGB = tuple[int, int, int]
 
 MIN_COLORS: int = 2
 MAX_COLORS: int = 16
+DEFAULT_EXCLUSION_THRESHOLD: float = 0.10
 
 
 class ThemeBias(str, Enum):
@@ -89,6 +91,24 @@ class ModifierConfig:
             and abs(self.lightness) < 1e-9
             and abs(self.depth) < 1e-9
         )
+
+
+@dataclass(frozen=True)
+class ColorExclusion:
+    """Color and OKLab perceptual distance threshold for excluding matching pixels."""
+
+    color: RGB
+    threshold: float = DEFAULT_EXCLUSION_THRESHOLD
+
+    def __post_init__(self) -> None:
+        r, g, b = int(self.color[0]), int(self.color[1]), int(self.color[2])
+        if not (0 <= r <= 255 and 0 <= g <= 255 and 0 <= b <= 255):
+            raise ValueError(f"Color channels must be in 0..255, got {(r, g, b)}")
+        object.__setattr__(self, "color", (r, g, b))
+        t = float(self.threshold)
+        if not math.isfinite(t) or not (0.0 <= t <= 1.0):
+            raise ValueError(f"threshold must be between 0.0 and 1.0, got {self.threshold}")
+        object.__setattr__(self, "threshold", t)
 
 
 @dataclass(frozen=True)

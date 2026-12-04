@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtWidgets import QApplication
-
 from imagethemeextractor.core.app_paths import migrate_legacy_data
-from imagethemeextractor.ui.main_window import MainWindow
 
 _APP_STYLESHEET = """
 QMainWindow, QWidget {
@@ -74,6 +71,9 @@ QComboBox, QSpinBox, QLineEdit {
 
 def main() -> None:
     """Launch the ImageThemeExtractor PySide6 desktop GUI."""
+    from PySide6.QtWidgets import QApplication
+    from imagethemeextractor.ui.main_window import MainWindow
+
     app = QApplication.instance()
     owns_app = app is None
     if app is None:

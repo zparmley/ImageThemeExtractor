@@ -403,3 +403,75 @@ Raised the maximum extracted palette size from 8 to 16 colors (`MIN_COLORS = 2`,
 - `src/imagethemeextractor/ui/main_window.py`, `widgets/results_panel.py`, `widgets/example_scene.py` — Updated ranges to `2..16` and added progressive Example Scene elements for tiers 9–16.
 - `tests/` — Extended `synthetic_data.py`, `test_theme_roles.py`, `test_extractor.py`, `test_reference_benchmark.py`, `test_exporters.py`, `test_presets.py`, and `test_ui_smoke.py` to cover 2–16 colors and role invariants.
 - `README.md`, `docs/spec-v0.0.2.md`, `BuildLog.md` — Documented 16-color support, semantic roles, and progressive scene tiers.
+
+## 2026-11-29.0 Define background exclusion for three example photos
+
+Author: codex/gpt-6
+Areas: planning, extraction, ui
+
+### Summary
+
+Reviewed the photos and descriptions in `dev/` to establish what the user expects automatic background exclusion to preserve. The user also identified color exclusion with adjustable tolerance as a possible future feature.
+
+### Decisions
+
+- **D-021**: Treat the framed artwork in `dev/picture_on_wall.jpg` as the subject. The gold frame belongs to the photographed object and can contribute colors to the palette. Exclude the gallery surroundings, including the wall and details plate.
+
+### Findings
+
+- In `dev/insect_on_deck.jpg`, keep the insect and exclude the deck boards.
+- In `dev/us_on_beach.jpg`, keep the whole family and exclude the beach and sky. Blue appears in both clothing and sky, so excluding blue by color alone would also remove wanted pixels.
+
+## 2026-11-29.1 Implement background exclusion before theme extraction
+
+Author: codex/gpt-6
+Areas: core, ui, tests, docs
+
+### Summary
+
+Added an `Exclude Background` checkbox to Image View. Detection runs locally in a worker and displays excluded pixels on a checkerboard. The user reviews the mask and clicks `Extract` to sample the subject.
+
+### Outcomes
+
+- The preview and extractor share a foreground mask. The app caches the mask for the loaded image and discards stale worker results when the user loads another photo.
+- Verified the preview and extraction on all three local examples. The full suite passed with `.venv/bin/pytest -q` (79 tests).
+
+### Decisions
+
+- **D-022**: Use edge color estimates to locate a prominent subject and OpenCV GrabCut to refine it. This supports local detection without downloading model weights. Use a display-oriented inclusion mask in the extractor so future color exclusions can use the same sampling path.
+
+### Findings
+
+- The gallery preview retained the gold frame and excluded the wall and label. The insect and beach examples retained their main subjects, with some lost fine detail and residual background near the subjects.
+- A rectangular initial guess for GrabCut retained a large patch of deck. Seeding GrabCut from the subject's contrast with nearby background colors reduced this error.
+
+### Changelog
+
+- `src/imagethemeextractor/core/background.py`, `core/extractor.py` — Detect the foreground and sample included source pixels before downsampling.
+- `src/imagethemeextractor/ui/main_window.py`, `ui/widgets/image_view.py` — Run detection, show the mask, and handle image changes and failed detection.
+- `pyproject.toml`, `uv.lock`, `README.md` — Add headless OpenCV and document the workflow.
+- `tests/test_background.py`, `tests/test_ui_smoke.py` — Cover segmentation, sampled colors, orientation, asynchronous state changes, and failure recovery.
+
+## 2026-11-29.2 Add headless extraction and copyable CLI commands
+
+Author: codex/gpt-6
+Areas: cli, ui, tests, docs
+
+### Summary
+
+Added the `imagethemeextractor.cli` entry point and a `CLI Command` dialog beside Export. The dialog generates a command for the displayed palette and copies it to the clipboard.
+
+### Outcomes
+
+- The CLI supports source images, saved raw palettes, background exclusion, weights, bias, locks, role assignments, modifiers, theme naming, and all four export formats.
+- Verified the full suite with `.venv/bin/pytest -q` (80 passed). Ran the generated commands for the masked gallery photo and compared all four output files with the UI formatter.
+
+### Decisions
+
+- **D-023**: Capture locks and background exclusion when extraction runs. Generate the command using that snapshot, the extracted configuration, and the displayed roles and modifiers. Pending UI edits can otherwise reproduce a different palette.
+
+### Changelog
+
+- `src/imagethemeextractor/cli.py`, `pyproject.toml` — Added the CLI and console entry point.
+- `src/imagethemeextractor/ui/main_window.py`, `ui/widgets/results_panel.py` — Added command generation and the copy dialog.
+- `tests/test_ui_smoke.py`, `README.md` — Added an export reproduction test and command-line usage.

@@ -4,6 +4,7 @@ A PySide6 desktop application for extracting 2–16 color themes from photograph
 
 ## Features
 
+- **Exclude Background** under **Image View** detects the main subject locally and marks excluded pixels with a checkerboard. Review the preview, then click **Extract** to sample the subject. Locked swatches stay pinned. Each new photo starts with the full image selected. Fine details and subjects that blend into their surroundings can be hard to separate.
 - **Tri-Axis Palette Extraction (V 0.0.1)**: Interactive ternary triangle picker blending **Dominant**, **Gradient**, and **Disparate** color selection in OKLab space.
 - **Live OKLCH Modifiers (V 0.0.1)**: Adjust **Warmth**, **Saturation**, **Lightness**, and **Depth** in real time without re-clustering.
 - **Progressive Example Scene (V 0.0.1 / V 0.0.2)**: Miniature UI preview that adapts its hierarchy to showcase every color from 2 to 16 swatches.
@@ -25,6 +26,19 @@ uv sync
 # Launch the desktop application
 uv run imagethemeextractor
 ```
+
+## Command-line extraction
+
+Run from the project directory. The destination is a file path in an existing directory.
+
+```bash
+uv run imagethemeextractor.cli --source "photos/gallery.jpg" --destination "gallery.css" --colors 6 --exclude-background
+uv run imagethemeextractor.cli --help
+```
+
+Select **CLI Command** beside **Export** to view and copy the command for the displayed palette. It uses the suggested export path, which you can edit before running. Commands target a POSIX shell on macOS and Linux and PowerShell on Windows.
+
+The CLI infers CSS and Python output from the destination extension. JSON defaults to RGB. Pass `--format json-hex` for hex strings. Use `--weights` for dominant, disparate, and gradient weights in that order. The four modifier options take values from -1 to 1. For example, `--warmth 0.4` corresponds to 40 on the UI slider.
 
 ## Running Tests
 
