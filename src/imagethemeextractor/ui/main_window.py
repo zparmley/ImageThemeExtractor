@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import os
+import shlex
 from pathlib import Path
 
-from PIL import Image
-from PySide6.QtCore import QStandardPaths, Qt
+import numpy as np
+from PIL import Image, ImageOps
+from PySide6.QtCore import QObject, QRunnable, QStandardPaths, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QPlainTextEdit,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -24,13 +32,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from imagethemeextractor.cli import FORMATS
 from imagethemeextractor.core.app_paths import default_settings_path
+from imagethemeextractor.core.background import NoSubjectFound, detect_foreground
+from imagethemeextractor.core.color_exclusions import (
+    build_color_exclusion_mask,
+    build_preview_oklab,
+    combine_keep_masks,
+    keep_mask_from_oklab,
+)
 from imagethemeextractor.core.exporters import ExportFormat
 from imagethemeextractor.core.extractor import extract_palette
 from imagethemeextractor.core.models import (
+    DEFAULT_EXCLUSION_THRESHOLD,
     MAX_COLORS,
     MIN_COLORS,
     RGB,
+    ColorExclusion,
     DistributionWeights,
     ExtractionConfig,
     ModifierConfig,
@@ -46,10 +64,51 @@ from imagethemeextractor.core.theme_roles import (
     build_theme_assignment,
     swap_theme_role,
 )
+from imagethemeextractor.ui.widgets.color_exclusions import ColorExclusionListWidget
 from imagethemeextractor.ui.widgets.example_scene import ExampleSceneWidget
 from imagethemeextractor.ui.widgets.image_view import ImageViewWidget
 from imagethemeextractor.ui.widgets.results_panel import ResultsPanelWidget
 from imagethemeextractor.ui.widgets.ternary_picker import TernaryPickerWidget
+
+
+class _MaskSignals(QObject):
+    finished = Signal(int, object, str)
+
+
+class _DetectBackground(QRunnable):
+    def __init__(self, image: Image.Image, revision: int) -> None:
+        super().__init__()
+        self.image = image
+        self.revision = revision
+        self.signals = _MaskSignals()
+
+    def run(self) -> None:
+        try:
+            mask = detect_foreground(self.image)
+        except NoSubjectFound as exc:
+            self.signals.finished.emit(self.revision, None, str(exc))
+        except Exception:
+            self.signals.finished.emit(self.revision, None, "Background detection failed.")
+        else:
+            self.signals.finished.emit(self.revision, mask, "")
+
+
+def _format_cli_path(path: Path, cwd: Path | None = None) -> str:
+    """Return path relative to cwd when inside cwd, otherwise an absolute path."""
+    base = cwd if cwd is not None else Path.cwd()
+    absolute = Path(os.path.normpath(path.absolute()))
+    base_abs = Path(os.path.normpath(base.absolute()))
+    try:
+        rel = absolute.relative_to(base_abs)
+    except ValueError:
+        try:
+            rel = path.resolve().relative_to(base.resolve())
+        except ValueError:
+            return str(absolute)
+    rel_str = str(rel)
+    if rel_str.startswith("-"):
+        return f".{os.sep}{rel_str}"
+    return rel_str
 
 
 class MainWindow(QMainWindow):
@@ -64,6 +123,17 @@ class MainWindow(QMainWindow):
         self.recent_dirs = RecentDirs(settings_path or default_settings_path())
         self._image_path: Path | None = None
         self._pil_image: Image.Image | None = None
+        self._image_revision = 0
+        self._foreground_mask: Image.Image | None = None
+        self._foreground_error: str = ""
+        self._preview_oklab: np.ndarray | None = None
+        self._detecting = False
+        self._mask_pool = QThreadPool(self)
+        self._mask_pool.setMaxThreadCount(1)
+        self._extracted_with_mask = False
+        self._extracted_exclusions: list[ColorExclusion] = []
+        self._repick_index: int | None = None
+        self._extraction_locks: dict[int, RGB] = {}
         self._raw_result: PaletteResult | None = None
         self._locked_raw_colors: dict[int, RGB] = {}
         self._custom_role_by_index: list[str] | None = None
@@ -99,7 +169,39 @@ class MainWindow(QMainWindow):
         image_layout.setContentsMargins(10, 10, 10, 10)
         self.image_view = ImageViewWidget()
         self.image_view.imageDropped.connect(self.load_image)
-        image_layout.addWidget(self.image_view)
+        self.image_view.colorPicked.connect(self._on_exclude_color_picked)
+        self.image_view.pickingCancelled.connect(self._cancel_color_picking)
+        image_layout.addWidget(self.image_view, stretch=1)
+        mask_row = QHBoxLayout()
+        self.exclude_background = QCheckBox("Exclude Background")
+        self.exclude_background.setEnabled(False)
+        self.exclude_background.toggled.connect(self._toggle_background)
+        mask_row.addWidget(self.exclude_background)
+        self.pick_exclude_button = QPushButton("Exclude Color")
+        self.pick_exclude_button.setCheckable(True)
+        self.pick_exclude_button.setEnabled(False)
+        self.pick_exclude_button.setStyleSheet(
+            "QPushButton { background-color: #FFFFFF; color: #4A5362; border: 1px solid #C6CDD8; "
+            "border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 500; }"
+            "QPushButton:hover:enabled { background-color: #EFF2F6; border-color: #9FA9B8; }"
+            "QPushButton:disabled { color: #9BA3B0; background-color: #ECEFF3; }"
+            "QPushButton:checked { background-color: #E3EDFF; color: #1E54BA; border: 1px solid #2E6CDC; "
+            "font-weight: 600; }"
+        )
+        self.pick_exclude_button.toggled.connect(self._on_pick_exclude_toggled)
+        mask_row.addWidget(self.pick_exclude_button)
+        self.clear_exclusions_button = QPushButton("Clear")
+        self.clear_exclusions_button.setVisible(False)
+        self.clear_exclusions_button.clicked.connect(self._clear_color_exclusions)
+        mask_row.addWidget(self.clear_exclusions_button)
+        self.mask_status = QLabel()
+        self.mask_status.setWordWrap(True)
+        mask_row.addWidget(self.mask_status, stretch=1)
+        image_layout.addLayout(mask_row)
+        self.color_exclusions = ColorExclusionListWidget()
+        self.color_exclusions.exclusionsChanged.connect(self._on_color_exclusions_changed)
+        self.color_exclusions.repickRequested.connect(self._start_repick_color)
+        image_layout.addWidget(self.color_exclusions)
         grid.addWidget(image_box, 1, 0)
 
         # 4. Bottom-Right: Extract Results
@@ -107,6 +209,7 @@ class MainWindow(QMainWindow):
         results_layout = QVBoxLayout(results_box)
         results_layout.setContentsMargins(10, 10, 10, 10)
         self.results_panel = ResultsPanelWidget()
+        self.results_panel.cli_button.clicked.connect(self.show_cli_command)
         self.results_panel.colorCopied.connect(self._on_color_copied)
         self.results_panel.paletteCopied.connect(self._on_palette_copied)
         self.results_panel.paletteExported.connect(self._on_palette_exported)
@@ -407,8 +510,11 @@ class MainWindow(QMainWindow):
         )
 
         if self._pil_image is not None:
-            self.extract_current_image()
-            self.statusBar().showMessage(f"Applied preset '{preset.name}' to loaded image", 3000)
+            if self.extract_button.isEnabled():
+                self.extract_current_image()
+                self.statusBar().showMessage(f"Applied preset '{preset.name}' to loaded image", 3000)
+            else:
+                self.statusBar().showMessage(f"Applied preset settings '{preset.name}' — review the mask before extracting")
             return True
 
         if preset.colors is not None:
@@ -470,13 +576,27 @@ class MainWindow(QMainWindow):
         resolved = Path(path)
         try:
             with Image.open(resolved) as opened:
-                img = opened.copy()
+                img = ImageOps.exif_transpose(opened)
         except Exception as exc:
             QMessageBox.warning(self, "Could Not Open Image", f"Failed to load {resolved.name}:\n{exc}")
             return False
 
         self._image_path = resolved
         self._pil_image = img
+        self._image_revision += 1
+        self._mask_pool.clear()
+        self._detecting = False
+        self._foreground_mask = None
+        self._foreground_error = ""
+        self._preview_oklab = None
+        self._extracted_exclusions = []
+        self._cancel_color_picking()
+        self.color_exclusions.clear()
+        self.exclude_background.setChecked(False)
+        self.exclude_background.setEnabled(True)
+        self.pick_exclude_button.setEnabled(True)
+        self.clear_exclusions_button.setVisible(False)
+        self.mask_status.clear()
         self._raw_result = None
         self._locked_raw_colors.clear()
         self._custom_role_by_index = None
@@ -491,8 +611,111 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Loaded {resolved.name} ({img.width}×{img.height}) — click Extract")
         return True
 
+    def _on_pick_exclude_toggled(self, checked: bool) -> None:
+        if checked and self._pil_image is not None:
+            self.image_view.set_picking_mode(True)
+            self.pick_exclude_button.setText("Click Image…")
+            self.statusBar().showMessage("Click on the image to pick a color to exclude (Esc or right-click to cancel)")
+        else:
+            self._repick_index = None
+            self.image_view.set_picking_mode(False)
+            self.pick_exclude_button.setText("Exclude Color")
+
+    def _start_repick_color(self, index: int) -> None:
+        self._repick_index = index
+        if self.pick_exclude_button.isChecked():
+            self.statusBar().showMessage("Click on the image to re-pick color (Esc or right-click to cancel)")
+        else:
+            self.pick_exclude_button.setChecked(True)
+
+    def _cancel_color_picking(self) -> None:
+        self._repick_index = None
+        self.pick_exclude_button.setChecked(False)
+
+    def _on_exclude_color_picked(self, rgb: RGB) -> None:
+        repick_idx = self._repick_index
+        self._repick_index = None
+        self.pick_exclude_button.setChecked(False)
+        if repick_idx is not None and 0 <= repick_idx < len(self.color_exclusions.rows):
+            self.color_exclusions.update_color(repick_idx, rgb)
+        else:
+            self.color_exclusions.add_exclusion(rgb, DEFAULT_EXCLUSION_THRESHOLD)
+
+    def _clear_color_exclusions(self) -> None:
+        self.color_exclusions.clear()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self.pick_exclude_button.isChecked():
+            self._cancel_color_picking()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _ensure_preview_oklab(self) -> np.ndarray:
+        if self._preview_oklab is None:
+            assert self._pil_image is not None
+            self._preview_oklab = build_preview_oklab(self._pil_image)
+        return self._preview_oklab
+
+    def _refresh_mask_preview(self) -> None:
+        exclusions = self.color_exclusions.exclusions()
+        self.clear_exclusions_button.setVisible(bool(exclusions))
+        color_mask: Image.Image | None = None
+        if exclusions and self._pil_image is not None:
+            lab = self._ensure_preview_oklab()
+            keep = keep_mask_from_oklab(lab, exclusions)
+            color_mask = Image.fromarray(np.where(keep, np.uint8(255), np.uint8(0)), mode="L")
+        fg_mask = self._foreground_mask if self.exclude_background.isChecked() else None
+        combined = combine_keep_masks(color_mask, fg_mask)
+        self.image_view.show_keep_mask(combined)
+
+        if self.exclude_background.isChecked() and self._foreground_mask is None:
+            if self._detecting:
+                self.mask_status.setText("Finding subject…")
+                self.extract_button.setEnabled(False)
+            elif self._foreground_error:
+                self.mask_status.setText(f"{self._foreground_error} Uncheck to use the full image.")
+                self.extract_button.setEnabled(False)
+            return
+
+        if combined is not None and combined.getbbox() is None:
+            self.mask_status.setText("All pixels are excluded. Lower a threshold or remove an exclusion.")
+            self.extract_button.setEnabled(False)
+        else:
+            self.mask_status.clear()
+            self.extract_button.setEnabled(self._pil_image is not None)
+
+    def _toggle_background(self, checked: bool) -> None:
+        if checked and self._foreground_mask is None and self._pil_image is not None:
+            self._foreground_error = ""
+            if not self._detecting:
+                self._detecting = True
+                job = _DetectBackground(self._pil_image, self._image_revision)
+                job.signals.finished.connect(self._mask_ready)
+                self._mask_pool.start(job)
+        self._refresh_mask_preview()
+        if self.extract_button.isEnabled():
+            self.statusBar().showMessage("Click Extract to update the palette")
+
+    @Slot(int, object, str)
+    def _mask_ready(self, revision: int, mask: Image.Image | None, error: str) -> None:
+        if revision != self._image_revision:
+            return
+        self._detecting = False
+        self._foreground_mask = mask
+        self._foreground_error = error if mask is None else ""
+        if self.exclude_background.isChecked():
+            self._refresh_mask_preview()
+            if mask is not None and self.extract_button.isEnabled():
+                self.statusBar().showMessage("Click Extract to update the palette")
+
+    def _on_color_exclusions_changed(self) -> None:
+        self._refresh_mask_preview()
+        if self.extract_button.isEnabled():
+            self.statusBar().showMessage("Click Extract to update the palette")
+
     def extract_current_image(self) -> None:
-        if self._pil_image is None:
+        if self._pil_image is None or not self.extract_button.isEnabled():
             return
         config = self.current_extraction_config()
         self._locked_raw_colors = {
@@ -501,11 +724,24 @@ class MainWindow(QMainWindow):
         if self._custom_role_by_index is not None and len(self._custom_role_by_index) != config.num_colors:
             self._custom_role_by_index = None
 
-        self._raw_result = extract_palette(
-            self._pil_image,
-            config,
-            locked_colors=self._locked_raw_colors or None,
-        )
+        exclusions = self.color_exclusions.exclusions()
+        bg_mask = self._foreground_mask if self.exclude_background.isChecked() else None
+        color_mask = build_color_exclusion_mask(self._pil_image, exclusions) if exclusions else None
+        keep_mask = combine_keep_masks(bg_mask, color_mask)
+        try:
+            self._raw_result = extract_palette(
+                self._pil_image,
+                config,
+                locked_colors=self._locked_raw_colors or None,
+                keep_mask=keep_mask,
+            )
+        except ValueError as exc:
+            self.mask_status.setText(str(exc))
+            self.statusBar().showMessage(str(exc))
+            return
+        self._extraction_locks = self._locked_raw_colors.copy()
+        self._extracted_with_mask = self.exclude_background.isChecked()
+        self._extracted_exclusions = list(exclusions)
         self._refresh_modified_palette()
         name = self._image_path.name if self._image_path is not None else "image"
         lock_note = f" ({len(self._locked_raw_colors)} locked)" if self._locked_raw_colors else ""
@@ -562,6 +798,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Restored automatic semantic roles", 2500)
 
     def reset_settings(self) -> None:
+        self._cancel_color_picking()
+        self.color_exclusions.clear()
+        self.exclude_background.setChecked(False)
+        self._refresh_mask_preview()
         self.color_count_spin.setValue(4)
         self.ternary_picker.set_weights(DistributionWeights.BALANCED, emit_signal=False)
         self.set_theme_bias(ThemeBias.OFF)
@@ -573,6 +813,57 @@ class MainWindow(QMainWindow):
         if self._raw_result is not None:
             self._refresh_modified_palette()
         self.statusBar().showMessage("Reset extraction settings, locks, roles, and modifiers to defaults")
+
+    def cli_command(self) -> str:
+        """Describe the displayed export, including the settings used at extraction time."""
+        if self._raw_result is None:
+            return ""
+        config = self._raw_result.config
+        args = ["imagethemeextractor.cli"]
+        if self._image_path is None:
+            args += ["--palette", *(bytes(rgb).hex() for rgb in self._raw_result.raw_colors)]
+        else:
+            args += ["--source", _format_cli_path(self._image_path), "--colors", str(config.num_colors),
+                     "--seed", str(config.seed), "--bias", config.theme_bias.value, "--weights",
+                     str(config.weights.dominant), str(config.weights.disparate), str(config.weights.gradient)]
+            if self._extracted_with_mask:
+                args.append("--exclude-background")
+            for excl in self._extracted_exclusions:
+                args += ["--exclude-color", f"{bytes(excl.color).hex()}:{excl.threshold:g}"]
+            for idx, rgb in sorted(self._extraction_locks.items()):
+                args += ["--lock", f"{idx + 1}={bytes(rgb).hex()}"]
+        modifiers = self.current_modifier_config()
+        for field in ("warmth", "saturation", "lightness", "depth"):
+            args += ["--" + field, str(getattr(modifiers, field))]
+        panel = self.results_panel
+        fmt = next(key for key, value in FORMATS.items() if value == panel.selected_format())
+        args += ["--roles", *panel.current_roles, "--theme-name=" + (panel.theme_name or "theme"),
+                 "--format", fmt, "--destination", _format_cli_path(Path(panel.default_export_path()))]
+        if os.name == "nt":
+            return args[0] + " " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args[1:])
+        return shlex.join(args)
+
+    def show_cli_command(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("CLI Command")
+        dialog.resize(640, 230)
+        layout = QVBoxLayout(dialog)
+        text = QPlainTextEdit(self.cli_command())
+        text.setReadOnly(True)
+        layout.addWidget(text)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        copy = QPushButton("Copy")
+        def copy_command():
+            QApplication.clipboard().setText(text.toPlainText())
+            copy.setText("Copied")
+        copy.clicked.connect(copy_command)
+        actions.addWidget(copy)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        actions.addWidget(close)
+        layout.addLayout(actions)
+        dialog.exec()
 
     def _on_color_copied(self, hex_code: str) -> None:
         self.statusBar().showMessage(f"Copied {hex_code} to clipboard", 3000)

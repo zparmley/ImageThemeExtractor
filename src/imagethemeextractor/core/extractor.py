@@ -17,17 +17,33 @@ from imagethemeextractor.core.color_space import (
 from imagethemeextractor.core.models import ExtractionConfig, PaletteResult, RGB, ThemeBias
 
 
-def load_image_pixels(source: Path | str | Image.Image, max_dim: int = 200) -> np.ndarray:
-    """Load an image, normalize orientation/RGB, thumbnail, and return (N, 3) uint8 pixels."""
+def load_image_pixels(
+    source: Path | str | Image.Image, max_dim: int = 200, *, keep_mask: Image.Image | None = None
+) -> np.ndarray:
+    """Sample RGB pixels. A display-oriented L mask includes pixels with nonzero values."""
     if isinstance(source, Image.Image):
-        img = source.copy()
+        img = ImageOps.exif_transpose(source)
     else:
         with Image.open(source) as opened:
-            img = opened.copy()
+            img = ImageOps.exif_transpose(opened)
 
-    img = ImageOps.exif_transpose(img)
     if img.mode != "RGB":
         img = img.convert("RGB")
+    if keep_mask is not None:
+        if keep_mask.size != img.size or keep_mask.mode != "L":
+            raise ValueError("Expected an L mask matching the display-oriented image size")
+        bounds = keep_mask.getbbox()
+        if bounds is None:
+            raise ValueError("The mask excludes every pixel")
+        # Select before reducing the sample so background colors cannot bleed
+        # across the silhouette during thumbnail interpolation.
+        included = np.asarray(keep_mask.crop(bounds)) != 0
+        pixels = np.asarray(img.crop(bounds))[included]
+        limit = max_dim * max_dim
+        if len(pixels) > limit:
+            rng = np.random.default_rng(42)
+            return pixels[rng.choice(len(pixels), size=limit, replace=False)]
+        return pixels
     img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
     arr = np.asarray(img, dtype=np.uint8)
     return arr.reshape(-1, 3)
@@ -148,6 +164,8 @@ def extract_palette(
     source: Path | str | Image.Image,
     config: ExtractionConfig,
     locked_colors: dict[int, RGB] | None = None,
+    *,
+    keep_mask: Image.Image | None = None,
 ) -> PaletteResult:
     """Extract a calibrated color theme using Dominant / Disparate / Gradient weights."""
     valid_locked: dict[int, RGB] = {
@@ -162,7 +180,7 @@ def extract_palette(
             config=config,
         )
 
-    pixels_rgb = load_image_pixels(source)
+    pixels_rgb = load_image_pixels(source, keep_mask=keep_mask)
     pixels_lab = srgb_to_oklab(pixels_rgb)
 
     weights_cfg = config.weights.normalized()

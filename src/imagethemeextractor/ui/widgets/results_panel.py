@@ -247,6 +247,9 @@ class ResultsPanelWidget(QWidget):
         self.export_button.setToolTip("Save formatted theme to a file")
         self.export_button.clicked.connect(self.export_to_file_dialog)
         export_bar.addWidget(self.export_button)
+        self.cli_button = QPushButton("CLI Command")
+        self.cli_button.setEnabled(False)
+        export_bar.addWidget(self.cli_button)
 
         layout.addLayout(export_bar)
 
@@ -309,6 +312,7 @@ class ResultsPanelWidget(QWidget):
             self.export_combo.setEnabled(False)
             self.copy_button.setEnabled(False)
             self.export_button.setEnabled(False)
+            self.cli_button.setEnabled(False)
             return
 
         self._empty_label.hide()
@@ -341,6 +345,7 @@ class ResultsPanelWidget(QWidget):
         self.export_combo.setEnabled(True)
         self.copy_button.setEnabled(True)
         self.export_button.setEnabled(True)
+        self.cli_button.setEnabled(True)
 
     def clear(self) -> None:
         self.set_palette([], None, None)

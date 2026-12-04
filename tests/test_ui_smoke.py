@@ -16,6 +16,7 @@ from synthetic_data import make_synthetic_landscape
 from imagethemeextractor.core.color_space import relative_luminance
 from imagethemeextractor.core.exporters import ExportFormat, export_palette, role_to_key
 from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, DistributionWeights, ThemeBias
+from imagethemeextractor.core.recent_dirs import EXPORT_DIR
 from imagethemeextractor.core.theme_roles import ROLE_ORDER, assign_theme_roles
 from imagethemeextractor.ui.main_window import MainWindow
 from imagethemeextractor.ui.widgets.ternary_picker import (
@@ -507,3 +508,271 @@ def test_load_and_export_dialogs_remember_separate_folders(
     win2.deleteLater()
     win.deleteLater()
     qapp.processEvents()
+
+
+def test_exclude_background_workflow(qapp, tmp_path, monkeypatch):
+    from threading import Event
+    from time import monotonic
+
+    from PIL import Image, ImageDraw
+    from PySide6.QtTest import QTest
+
+    from imagethemeextractor.core.background import detect_foreground
+
+    photo = Image.new("RGB", (120, 80), "lime")
+    ImageDraw.Draw(photo).rectangle((35, 20, 85, 60), fill="red")
+    path = tmp_path / "subject.png"
+    photo.save(path)
+    blank = tmp_path / "blank.png"
+    Image.new("RGB", photo.size, "gray").save(blank)
+    calls = []
+    release = Event()
+    started = Event()
+
+    def detector(image):
+        calls.append(image)
+        started.set()
+        release.wait(5)
+        return detect_foreground(image)
+
+    monkeypatch.setattr("imagethemeextractor.ui.main_window.detect_foreground", detector)
+    win = MainWindow(preset_dir=tmp_path)
+
+    def finish():
+        deadline = monotonic() + 5
+        while win._detecting and monotonic() < deadline:
+            QTest.qWait(10)
+        assert not win._detecting
+
+    assert not win.exclude_background.isEnabled()
+    assert win.load_image(path)
+    win.exclude_background.click()
+    assert not win.extract_button.isEnabled()
+    win.exclude_background.click()
+    assert win.extract_button.isEnabled()
+    win.exclude_background.click()
+    release.set()
+    finish()
+    assert win.extract_button.isEnabled()
+    assert win.image_view._masked_pixmap.toImage().pixelColor(0, 0).alpha() == 0
+    win.extract_button.click()
+    assert (255, 0, 0) in win._raw_result.raw_colors
+    assert (0, 255, 0) not in win._raw_result.raw_colors
+    win.exclude_background.click()
+    win.extract_button.click()
+    assert (0, 255, 0) in win._raw_result.raw_colors
+    win.exclude_background.click()
+    assert len(calls) == 1
+    win.reset_button.click()
+    assert not win.exclude_background.isChecked()
+
+    # A previous photo's in-flight result must not replace the new photo's mask.
+    release.clear()
+    started.clear()
+    win.load_image(path)
+    win.exclude_background.click()
+    assert started.wait(5)
+    win.load_image(blank)
+    assert not win.exclude_background.isChecked()
+    win.exclude_background.click()
+    release.set()
+    finish()
+    assert not win.extract_button.isEnabled()
+    assert "No distinct subject" in win.mask_status.text()
+    assert win._foreground_mask is None
+    win.exclude_background.click()
+    assert win.extract_button.isEnabled()
+    win.close()
+
+
+def test_cli_command_reproduces_displayed_export(qapp, tmp_path, sample_image_path):
+    import shlex
+    import subprocess
+    import sys
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QPlainTextEdit, QPushButton
+
+    photo = tmp_path / "Kayak's dawn.png"
+    sample_image_path.rename(photo)
+    win = MainWindow(preset_dir=tmp_path)
+    win.load_image(photo)
+    assert not win.results_panel.cli_button.isEnabled()
+    win.extract_button.click()
+    win.results_panel.cards[1].lock_button.click()
+    win.ternary_picker.set_weights(DistributionWeights(0, 1, 0), emit_signal=True)
+    win.extract_button.click()
+    win.results_panel.cards[1].lock_button.click()
+    win.color_count_spin.setValue(9)  # Pending UI edits don't describe this export.
+    win.modifier_sliders["warmth"].setValue(40)
+    panel = win.results_panel
+    panel.set_theme_name("Kayak's dusk")
+    panel.export_combo.setCurrentIndex(2)
+    panel.cards[0].role_combo.setCurrentText(panel.current_roles[1])
+
+    def copy_and_close():
+        dialog = qapp.activeModalWidget()
+        assert dialog.findChild(QPlainTextEdit).isReadOnly()
+        next(btn for btn in dialog.findChildren(QPushButton) if btn.text() == "Copy").click()
+        dialog.accept()
+
+    QTimer.singleShot(0, copy_and_close)
+    panel.cli_button.click()
+    command = qapp.clipboard().text()
+    if os.name == "nt":
+        assert command.startswith("imagethemeextractor.cli ")
+        subprocess.run(["powershell", "-NoProfile", "-Command", command], check=True)
+    else:
+        args = shlex.split(command)
+        assert args[0] == "imagethemeextractor.cli"
+        subprocess.run([sys.executable, "-m", "imagethemeextractor.cli", *args[1:]], check=True)
+    assert Path(panel.default_export_path()).read_text() == panel.format_current_palette()[0] + "\n"
+    win.close()
+
+
+def test_cli_command_uses_relative_paths_within_pwd(qapp, tmp_path, sample_image_path, monkeypatch):
+    import shlex
+    import subprocess
+    import sys
+
+    photos_dir = tmp_path / "photos"
+    photos_dir.mkdir()
+    photo = photos_dir / "alpine_kayak.png"
+    sample_image_path.rename(photo)
+    export_dir = tmp_path / "exports"
+    export_dir.mkdir()
+
+    win = MainWindow(preset_dir=tmp_path)
+    win.recent_dirs.set(EXPORT_DIR, export_dir)
+    monkeypatch.chdir(tmp_path)
+    win.load_image(photo)
+    win.extract_button.click()
+
+    args = shlex.split(win.cli_command())
+    assert args[0] == "imagethemeextractor.cli"
+    assert args[args.index("--source") + 1] == str(Path("photos/alpine_kayak.png"))
+    assert args[args.index("--destination") + 1] == str(Path("exports/alpine_kayak.json"))
+    subprocess.run([sys.executable, "-m", "imagethemeextractor.cli", *args[1:]], check=True)
+    assert (export_dir / "alpine_kayak.json").read_text() == win.results_panel.format_current_palette()[0] + "\n"
+
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    outside_args = shlex.split(win.cli_command())
+    assert Path(outside_args[outside_args.index("--source") + 1]).is_absolute()
+    assert Path(outside_args[outside_args.index("--destination") + 1]).is_absolute()
+
+    dash_photo = tmp_path / "-dash.png"
+    photo.rename(dash_photo)
+    monkeypatch.chdir(tmp_path)
+    win.load_image(dash_photo)
+    win.extract_button.click()
+    dash_args = shlex.split(win.cli_command())
+    assert dash_args[dash_args.index("--source") + 1] == f".{os.sep}-dash.png"
+    subprocess.run([sys.executable, "-m", "imagethemeextractor.cli", *dash_args[1:]], check=True)
+    assert (export_dir / "-dash.json").read_text() == win.results_panel.format_current_palette()[0] + "\n"
+
+    from types import SimpleNamespace
+    import imagethemeextractor.ui.main_window as main_window_mod
+
+    monkeypatch.setattr(main_window_mod, "os", SimpleNamespace(name="nt", path=os.path, sep=os.sep))
+    win_cmd = win.cli_command()
+    assert win_cmd.startswith("imagethemeextractor.cli '")
+    assert not win_cmd.startswith("uv ")
+    win.close()
+
+
+def test_color_exclusion_dropper_thresholds_and_cli(qapp, tmp_path):
+    import shlex
+    import subprocess
+    import sys
+
+    from PIL import Image, ImageDraw
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    photo = Image.new("RGB", (180, 90), (220, 40, 40))
+    draw = ImageDraw.Draw(photo)
+    draw.rectangle((60, 0, 119, 89), fill=(40, 180, 60))
+    draw.rectangle((120, 0, 179, 89), fill=(35, 95, 220))
+    photo_path = tmp_path / "tri_bands.png"
+    photo.save(photo_path)
+
+    win = MainWindow(preset_dir=tmp_path)
+    win.resize(1080, 720)
+    win.show()
+    qapp.processEvents()
+
+    assert not win.pick_exclude_button.isEnabled()
+    assert win.load_image(photo_path)
+    qapp.processEvents()
+    assert win.pick_exclude_button.isEnabled()
+
+    win.pick_exclude_button.click()
+    assert win.image_view.picking_mode
+
+    rect = win.image_view._image_rect()
+    red_pt = QPoint(rect.x() + rect.width() // 6, rect.center().y())
+    QTest.mouseClick(win.image_view, Qt.MouseButton.LeftButton, pos=red_pt)
+    assert not win.image_view.picking_mode
+    assert not win.pick_exclude_button.isChecked()
+    assert len(win.color_exclusions.rows) == 1
+    assert win.color_exclusions.exclusions()[0].color == (220, 40, 40)
+
+    masked = win.image_view._masked_pixmap.toImage()
+    assert masked.pixelColor(masked.width() // 6, masked.height() // 2).alpha() == 0
+    assert masked.pixelColor(masked.width() // 2, masked.height() // 2).alpha() == 255
+    assert masked.pixelColor((masked.width() * 5) // 6, masked.height() // 2).alpha() == 255
+
+    win.pick_exclude_button.click()
+    green_pt = QPoint(rect.x() + rect.width() // 2, rect.center().y())
+    QTest.mouseClick(win.image_view, Qt.MouseButton.LeftButton, pos=green_pt)
+    assert [e.color for e in win.color_exclusions.exclusions()] == [(220, 40, 40), (40, 180, 60)]
+
+    masked = win.image_view._masked_pixmap.toImage()
+    assert masked.pixelColor(masked.width() // 6, masked.height() // 2).alpha() == 0
+    assert masked.pixelColor(masked.width() // 2, masked.height() // 2).alpha() == 0
+    assert masked.pixelColor((masked.width() * 5) // 6, masked.height() // 2).alpha() == 255
+
+    win.color_exclusions.rows[0].threshold_slider.setValue(25)
+    assert win.color_exclusions.exclusions()[0].threshold == pytest.approx(0.25)
+    assert win.color_exclusions.exclusions()[1].threshold == pytest.approx(0.10)
+
+    win.extract_button.click()
+    assert (35, 95, 220) in win._raw_result.raw_colors
+    assert (220, 40, 40) not in win._raw_result.raw_colors
+    assert (40, 180, 60) not in win._raw_result.raw_colors
+
+    args = shlex.split(win.cli_command())
+    assert args[0] == "imagethemeextractor.cli"
+    exclude_args = [args[i + 1] for i, tok in enumerate(args) if tok == "--exclude-color"]
+    assert exclude_args == ["dc2828:0.25", "28b43c:0.1"]
+    subprocess.run([sys.executable, "-m", "imagethemeextractor.cli", *args[1:]], check=True)
+    assert Path(win.results_panel.default_export_path()).read_text() == win.results_panel.format_current_palette()[0] + "\n"
+
+    win.color_exclusions.rows[0].threshold_slider.setValue(100)
+    assert not win.extract_button.isEnabled()
+    assert "All pixels are excluded" in win.mask_status.text()
+    win.color_exclusions.rows[0].threshold_slider.setValue(10)
+    assert win.extract_button.isEnabled()
+
+    win.color_exclusions.rows[0].remove_button.click()
+    qapp.processEvents()
+    assert len(win.color_exclusions.rows) == 1
+    assert win.color_exclusions.exclusions()[0].color == (40, 180, 60)
+    masked = win.image_view._masked_pixmap.toImage()
+    assert masked.pixelColor(masked.width() // 6, masked.height() // 2).alpha() == 255
+    assert masked.pixelColor(masked.width() // 2, masked.height() // 2).alpha() == 0
+
+    win.pick_exclude_button.click()
+    assert win.image_view.picking_mode
+    QTest.keyClick(win, Qt.Key.Key_Escape)
+    assert not win.image_view.picking_mode
+    assert not win.pick_exclude_button.isChecked()
+
+    win.reset_button.click()
+    qapp.processEvents()
+    assert len(win.color_exclusions.rows) == 0
+    assert not win.color_exclusions.isVisible()
+    assert not win.image_view._show_mask
+    win.close()
