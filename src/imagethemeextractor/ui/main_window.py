@@ -222,7 +222,11 @@ class MainWindow(QMainWindow):
         results_layout.setContentsMargins(10, 10, 10, 10)
         self.results_panel = ResultsPanelWidget()
         self.results_panel.cli_button.clicked.connect(self.show_cli_command)
-        self.results_panel.save_recipe_button.clicked.connect(self._prompt_save_recipe)
+        # Save Recipe… sits beside Open Recipe… (an extra button in the export bar would widen the
+        # window). The results panel still enables it together with CLI Command.
+        self.save_recipe_button = self.results_panel.save_recipe_button
+        self.save_recipe_button.clicked.connect(self._prompt_save_recipe)
+        self._settings_btn_row.insertWidget(2, self.save_recipe_button)
         self.results_panel.colorCopied.connect(self._on_color_copied)
         self.results_panel.paletteCopied.connect(self._on_palette_copied)
         self.results_panel.paletteExported.connect(self._on_palette_exported)
@@ -390,6 +394,7 @@ class MainWindow(QMainWindow):
         btn_row.addStretch(1)
         btn_row.addWidget(self.extract_button)
         root.addLayout(btn_row)
+        self._settings_btn_row = btn_row
 
         return box
 

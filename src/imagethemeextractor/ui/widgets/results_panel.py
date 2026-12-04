@@ -253,10 +253,11 @@ class ResultsPanelWidget(QWidget):
         self.cli_button = QPushButton("CLI Command")
         self.cli_button.setEnabled(False)
         export_bar.addWidget(self.cli_button)
+        # Not in the export bar: MainWindow places it beside Open Recipe…. It is created here so it
+        # is enabled and disabled together with CLI Command (both describe the displayed export).
         self.save_recipe_button = QPushButton("Save Recipe…")
         self.save_recipe_button.setEnabled(False)
         self.save_recipe_button.setToolTip("Save the source, settings, and export path as a recipe file")
-        export_bar.addWidget(self.save_recipe_button)
 
         layout.addLayout(export_bar)
 
