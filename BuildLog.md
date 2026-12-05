@@ -510,3 +510,31 @@ The theme name now carries a `_light` or `_dark` suffix that follows the **Bias*
 - `src/imagethemeextractor/cli.py` — The default theme name gets the bias suffix; updated the `--theme-name` help.
 - `tests/test_theme_names.py`, `tests/test_cli.py`, `tests/test_ui_smoke.py` — Helper, CLI, and GUI tests.
 - `README.md` — One sentence on the suffix under **Theme Mode Bias**.
+
+## 2026-12-04.2 Add INTEGRATE.md guide for consuming exported themes
+
+Author: antigravity/gemini-4
+Areas: docs
+
+### Summary
+
+Added `INTEGRATE.md` at the repository root as a self-contained specification for projects and coding agents consuming ImageThemeExtractor themes without access to this codebase. Linked `INTEGRATE.md` from `README.md` under `Documentation` with a single-line edit to avoid merge conflicts with the parallel README audit.
+
+### Outcomes
+
+- Authored `INTEGRATE.md` covering all four export formats (`JSON (RGB)`, `JSON (Hex)`, `Python (RGB)`, `CSS Variables`), clipboard payload differences, all 16 semantic roles across counts 2–16, OKLCH fallback chains, shade and contrast-repair recipes, the pending `_light`/`_dark` naming convention, validation checklists, known format limitations, a copy-paste integration prompt, and reproducible CLI commands.
+- Generated and verified all six CLI example outputs (`alpine_dark` at 6 colors across all four formats, plus 2-color and 16-color JSON Hex) directly against `imagethemeextractor.cli` on commit `1f41718`.
+- Extracted and executed the embedded Python (`resolve_theme`, `parse_theme`) and TypeScript (`resolveTheme`, `parseTheme`, OKLab/OKLCH helpers, shade recipes) code blocks from `INTEGRATE.md` across 30 real CLI exports (counts 2–16, light and dark bias) plus a grayscale theme; Python and TypeScript outputs matched with 0 channel difference and met all contrast and invariance assertions.
+- Added a one-line link to `INTEGRATE.md` under `## Documentation` in `README.md`.
+- Later in the session: merged `main` after the Bias-suffix change (2026-12-04.0) and updated `INTEGRATE.md` Section 5 to describe the merged rules (`core/theme_names.py` `apply_bias_suffix`). Renumbered this entry from `2026-12-04.0` / `D-024` to `2026-12-04.2` / `D-033`, because `main` already uses `.0` / `D-024`, and the recipes PR (#5) uses `.1` / `D-027`–`D-032`.
+- Verification after the merge: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (145 passed); repo is green.
+
+### Decisions
+
+- **D-033**: Document the OKLCH fallback constants (0.04 lightness steps, `t = 0.3` borders, `+120°` hue shift, 4.5:1 AA bisection for fallback `muted`) as recommended defaults rather than format invariants, and document `_light`/`_dark` bias suffixes as new (task #3 merged during this session; Section 5 now matches `apply_bias_suffix`) — Keeps `INTEGRATE.md` accurate to `origin/main` while still giving consumers a complete, tested reference implementation.
+
+### Changelog
+
+- `INTEGRATE.md` — Created self-contained theme integration specification with verified CLI examples and tested Python and TypeScript reference code.
+- `README.md` — Added a link to `INTEGRATE.md` under `Documentation`.
+- `BuildLog.md` — Recorded this session entry.
