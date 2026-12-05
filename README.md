@@ -45,6 +45,61 @@ The CLI infers CSS and Python output from the destination extension. JSON defaul
 
 Defaults: `--colors 4` (or the number of `--palette` colors), `--weights 1 1 1`, `--bias off`, `--seed 42`, and modifiers 0. Pass `--palette RRGGBB ...` instead of `--source` to export saved raw colors without extraction; it cannot be combined with `--exclude-background`, `--exclude-color`, or `--lock`. `--exclude-color RRGGBB[:THRESHOLD]` (threshold 0–1, default 0.1) and `--lock SLOT=RRGGBB` (1-based slot) can be repeated. `--roles` sets the role of each swatch in order and must name each active role once.
 
+### Recipes
+
+A **recipe** is a JSON file that fully describes one theme run: the source photo (or a raw palette), extraction settings, exclusions, locks, modifiers, roles, theme name, export format, and output path. Keep it next to your photos or in git to regenerate or edit a theme later. Recipes are separate from presets: presets store reusable settings inside the app, without an image or output path.
+
+- **Save Recipe…** (beside **Open Recipe…** under **Extract Settings**) saves the displayed export, the same state **CLI Command** describes. The default file name is `<theme name>.recipe.json` in the Export folder.
+- **Open Recipe…** loads the photo, restores the controls, exclusions, Exclude Background, and locks, extracts again, then restores roles, modifiers, theme name, format, and export path. If the photo has moved, you are asked to locate it. The theme name is used exactly as stored.
+
+```json
+{
+  "kind": "imagethemeextractor.recipe",
+  "schema_version": 1,
+  "source": "../alpine.png",
+  "num_colors": 6,
+  "seed": 42,
+  "theme_bias": "dark",
+  "weights": {"dominant": 0.5, "disparate": 0.3, "gradient": 0.2},
+  "exclude_background": false,
+  "exclude_colors": [{"color": "#DC2828", "threshold": 0.08}],
+  "locks": {"1": "#23272C"},
+  "modifiers": {"warmth": 0.2, "saturation": 0.0, "lightness": -0.1, "depth": 0.0},
+  "roles": ["Background", "Text", "Accent", "Surface", "Accent 2", "Muted"],
+  "theme_name": "alpine_dark",
+  "format": "css",
+  "destination": "../themes/alpine_dark.css"
+}
+```
+
+| Key | Meaning | Default when missing |
+| --- | --- | --- |
+| `kind`, `schema_version` | Required. A newer `schema_version` is rejected with an error. | — |
+| `source` or `palette` | Exactly one: a photo path, or a list of `#RRGGBB` swatches. A palette cannot use `exclude_background`, `exclude_colors`, or `locks`. | — |
+| `num_colors`, `seed`, `theme_bias`, `weights` | Extraction settings (`theme_bias`: `off`, `light`, `dark`). | 4 (or the palette length), 42, `off`, 1/1/1 |
+| `exclude_background`, `exclude_colors` | Background detection and color exclusions (`threshold` 0..1). | `false`, none (threshold 0.10) |
+| `locks` | 1-based slot → `#RRGGBB`, like `--lock`. | none |
+| `modifiers` | `warmth`, `saturation`, `lightness`, `depth`, each -1..1. | 0 |
+| `roles` | Role names in swatch order. | automatic roles |
+| `theme_name`, `format` | Used exactly as given; `format` is `json-rgb`, `json-hex`, `python`, or `css`. | source stem (or `theme`) plus the `_light`/`_dark` bias suffix; from the destination extension |
+| `destination` | Output file. | — (required) |
+| `result` | Informational only: `created_at` and the resulting role → hex colors. Replay ignores it. | — |
+
+Paths are stored relative to the recipe file when possible, and resolve against the recipe's folder (not the current directory); `~` is expanded. Unknown keys are ignored. The GUI's modifier sliders have 0.01 steps, so a hand-written `0.333` opens as `0.33`.
+
+Replay a recipe with `--recipe`. Any other flag you pass overrides the recipe's value:
+
+```bash
+uv run imagethemeextractor.cli --recipe photos/recipes/alpine_dark.recipe.json
+uv run imagethemeextractor.cli --recipe alpine_dark.recipe.json --colors 8 --destination other.css
+```
+
+- `--exclude-color` and `--lock` replace the recipe's lists. `--no-exclude-background` turns off a recipe's background detection.
+- A different color count (from `--colors` or `--palette`) drops the recipe's roles and any locks beyond the new count, as the app does. `--palette` also drops the recipe's image-only settings, and `--source` replaces a recipe's palette.
+- `--format` always wins. Otherwise a new `--destination` ending in `.css` or `.py` selects that format; a `.json` destination keeps the recipe's JSON variant; any other extension keeps the recipe's format.
+
+Processing many recipes or images in one run is a possible follow-up.
+
 ## Running Tests
 
 ```bash

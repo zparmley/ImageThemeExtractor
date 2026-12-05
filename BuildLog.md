@@ -511,6 +511,50 @@ The theme name now carries a `_light` or `_dark` suffix that follows the **Bias*
 - `tests/test_theme_names.py`, `tests/test_cli.py`, `tests/test_ui_smoke.py` — Helper, CLI, and GUI tests.
 - `README.md` — One sentence on the suffix under **Theme Mode Bias**.
 
+## 2026-12-04.1 Add recipe files (Save/Open Recipe, CLI --recipe)
+
+Author: claude-code/claude-opus-5-5
+Areas: core, cli, ui, tests, docs
+
+### Summary
+
+Added **recipes**: portable JSON files that describe one complete theme run (source or palette, extraction settings, exclusions, locks, modifiers, roles, theme name, format, destination). The CLI replays them with `--recipe`, where explicit flags override recipe values. The GUI saves and reopens them. CLI Command and Save Recipe now share one state builder, so they cannot drift.
+
+### Outcomes
+
+- `Recipe` model with validation, `schema_version` 1, and `kind` `imagethemeextractor.recipe`. Paths are written relative to the recipe file and resolved against its folder.
+- CLI `--recipe` with override rules. `--exclude-background` is now `--exclude-background/--no-exclude-background`.
+- GUI **Open Recipe…** and **Save Recipe…** next to **Load Photo** in Extract Settings. Opening a recipe waits for background detection when needed, offers to locate a missing photo, and restores the export path.
+- Merged `main` after the Bias-suffix change (2026-12-04.0). A recipe without `theme_name` uses `apply_bias_suffix` through `Recipe.effective_theme_name`. A stored `theme_name` is used exactly, in the CLI and when opening in the GUI.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest` passes (209 passed).
+
+### Decisions
+
+- **D-027**: Recipes are a separate model (`core/recipes.py`), and presets are unchanged. — Decided in intake. (Rejected: extending `ThemePreset`.)
+- **D-028**: `MainWindow.current_recipe()` is the single source for CLI Command (`recipe_cli_args`) and Save Recipe; `render_recipe` is the single CLI pipeline. — Keeps the copied command, the recipe file, and replay in step. The existing CLI-command tests guard the argument order.
+- **D-029**: A new color count during replay (from `--colors` or `--palette`) drops recipe roles and out-of-range locks, and `--palette` drops image-only settings. — Matches `extract_current_image`; otherwise these overrides could never run.
+- **D-030**: When only `--destination` is overridden, a `.css`/`.py` extension selects that format, `.json` keeps the recipe's JSON variant, and other extensions keep the recipe's format. `--format` always wins. — Developer answer to task question Q1 (option a). (Rejected: always keeping the recipe's format.)
+- **D-031**: Save Recipe… sits beside Open Recipe… instead of in the export bar. — An extra export-bar button raised the window's minimum width to 1115 px and clipped the ternary caption. The results panel still enables the button together with CLI Command.
+- **D-032**: The GUI keeps an explicit extraction seed (`MainWindow._seed`, default 42) so recipes with another seed reproduce. Load Photo and Reset set it back to 42. Presets do not touch it.
+
+### Findings
+
+- The theme-name `textChanged` and format `currentIndexChanged` signals clear the export path override, so `ResultsPanelWidget.set_export_path_override` must run **after** the format and theme name are set (`MainWindow._finish_open_recipe`).
+- Opening a recipe with Exclude Background has to wait for the asynchronous `_DetectBackground` job. `MainWindow._pending_recipe` is finished in `_mask_ready`, and cleared by Load Photo and Reset.
+
+### Next Steps
+
+- Possible follow-up: batch processing (many recipes or images in one run).
+
+### Changelog
+
+- `src/imagethemeextractor/core/recipes.py` — New `Recipe`, `save_recipe`, `load_recipe`, `default_recipe_filename`, `recipe_cli_args`, `render_recipe`, `parse_hex`.
+- `src/imagethemeextractor/cli.py` — `--recipe`, `None` defaults for override detection, `_recipe_from_args`, `_effective_format`.
+- `src/imagethemeextractor/ui/main_window.py` — `current_recipe`, `cli_command` via `recipe_cli_args`, `save_recipe_to`, `open_recipe`, `_finish_open_recipe`, `_unload_image`, `_locate_missing_image`, `_seed`.
+- `src/imagethemeextractor/ui/widgets/results_panel.py` — `save_recipe_button`, `set_export_path_override`, `set_selected_format`.
+- `tests/test_recipes.py`, `tests/test_cli_recipe.py`, `tests/test_ui_smoke.py` — Model, CLI, and GUI recipe tests.
+- `README.md` — New `### Recipes` subsection.
+
 ## 2026-12-04.2 Add INTEGRATE.md guide for consuming exported themes
 
 Author: antigravity/gemini-4

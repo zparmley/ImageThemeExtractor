@@ -862,3 +862,214 @@ def test_dark_preset_loads_with_dark_suffix(
         w.close()
         w.deleteLater()
     qapp.processEvents()
+
+
+def _wait_for_detection(win: MainWindow) -> None:
+    from time import monotonic
+
+    from PySide6.QtTest import QTest
+
+    deadline = monotonic() + 10
+    while win._detecting and monotonic() < deadline:
+        QTest.qWait(10)
+    assert not win._detecting
+
+
+def test_save_and_open_recipe_round_trip(qapp, tmp_path, sample_image_path, monkeypatch):
+    from imagethemeextractor import cli
+    from imagethemeextractor.core.models import ColorExclusion
+
+    monkeypatch.chdir(tmp_path)
+    win = MainWindow(preset_dir=tmp_path)
+    panel = win.results_panel
+    assert not panel.save_recipe_button.isEnabled()
+    assert win.load_image(sample_image_path)
+    win.color_count_spin.setValue(6)
+    win.ternary_picker.set_weights(DistributionWeights(0.6, 0.3, 0.1), emit_signal=True)
+    win.bias_buttons[ThemeBias.DARK].click()
+    win.color_exclusions.add_exclusion((250, 250, 250), 0.07)
+    win.extract_button.click()
+    win.results_panel.cards[1].lock_button.click()
+    win.extract_button.click()
+    assert panel.save_recipe_button.isEnabled()
+    win.modifier_sliders["warmth"].setValue(25)
+    panel.cards[0].role_combo.setCurrentText(panel.current_roles[2])
+    panel.set_theme_name("Kayak Recipe")
+    panel.set_selected_format(ExportFormat.CSS_VARS)
+    qapp.processEvents()
+
+    before = {
+        "cli": win.cli_command(),
+        "recipe": win.current_recipe(),
+        "colors": panel.current_colors,
+        "roles": panel.current_roles,
+        "export_path": panel.default_export_path(),
+        "weights": win.ternary_picker.weights,
+    }
+    assert before["recipe"].locks and before["recipe"].exclude_colors
+    recipe_dir = tmp_path / "recipes"
+    recipe_dir.mkdir()
+    recipe_path = win.save_recipe_to(recipe_dir / "kayak.recipe.json")
+    saved = json.loads(recipe_path.read_text(encoding="utf-8"))
+    assert saved["kind"] == "imagethemeextractor.recipe"
+    assert saved["source"] == "../alpine_kayak.png"
+    assert list(saved["result"]["colors"]) == before["roles"]
+
+    # Reset and load something else, then reopen.
+    win.reset_button.click()
+    other = tmp_path / "other.png"
+    make_synthetic_landscape().transpose(0).save(other)
+    assert win.load_image(other)
+    assert win.open_recipe(recipe_path)
+    qapp.processEvents()
+
+    assert win.color_count_spin.value() == 6
+    assert win.current_theme_bias() is ThemeBias.DARK
+    assert win.ternary_picker.weights == before["weights"]
+    assert win.color_exclusions.exclusions() == [ColorExclusion((250, 250, 250), 0.07)]
+    assert win._extraction_locks == dict(before["recipe"].locks)
+    assert win.modifier_sliders["warmth"].value() == 25
+    assert panel.current_roles == before["roles"]
+    assert panel.theme_name == "Kayak Recipe"
+    assert panel.selected_format() is ExportFormat.CSS_VARS
+    assert panel.default_export_path() == before["export_path"]
+    assert panel.current_colors == before["colors"]
+    assert win.cli_command() == before["cli"]
+
+    # Replaying the recipe from the CLI writes the same file the GUI exports.
+    gui_export = tmp_path / "gui_export.css"
+    panel.export_to_file(gui_export)
+    cli.main(["--recipe", str(recipe_path)])
+    assert Path(before["export_path"]).read_text(encoding="utf-8") == gui_export.read_text(encoding="utf-8")
+
+    # Renaming falls back to the default export path rule.
+    panel.set_theme_name("Renamed")
+    assert Path(panel.default_export_path()).name == "Renamed.css"
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_open_recipe_with_exclude_background(qapp, tmp_path):
+    from PIL import Image, ImageDraw
+
+    photo = Image.new("RGB", (120, 80), "lime")
+    ImageDraw.Draw(photo).rectangle((35, 20, 85, 60), fill="red")
+    path = tmp_path / "subject.png"
+    photo.save(path)
+
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.load_image(path)
+    win.color_count_spin.setValue(2)
+    win.exclude_background.click()
+    _wait_for_detection(win)
+    win.extract_button.click()
+    colors = win.results_panel.current_colors
+    recipe_path = win.save_recipe_to(tmp_path / "subject.recipe.json")
+
+    win2 = MainWindow(preset_dir=tmp_path)
+    assert win2.open_recipe(recipe_path)
+    _wait_for_detection(win2)
+    qapp.processEvents()
+    assert win2.exclude_background.isChecked()
+    assert win2._extracted_with_mask
+    assert win2.results_panel.current_colors == colors
+    assert win2.cli_command() == win.cli_command()
+
+    for w in (win, win2):
+        w.close()
+        w.deleteLater()
+    qapp.processEvents()
+
+
+def test_open_recipe_missing_image(qapp, tmp_path, sample_image_path):
+    from imagethemeextractor.core.recipes import Recipe, save_recipe
+
+    recipe_path = save_recipe(
+        Recipe(destination=tmp_path / "out.json", source=tmp_path / "gone" / "missing.png", num_colors=3),
+        tmp_path / "missing.recipe.json",
+    )
+    win = MainWindow(preset_dir=tmp_path)
+    asked = []
+    win._locate_missing_image = lambda missing: asked.append(missing) or None
+    assert not win.open_recipe(recipe_path)
+    assert asked == [tmp_path / "gone" / "missing.png"]
+    assert "not found" in win.statusBar().currentMessage()
+    assert win._raw_result is None
+
+    win._locate_missing_image = lambda missing: sample_image_path
+    assert win.open_recipe(recipe_path)
+    assert win.current_recipe().source == sample_image_path
+    assert len(win.results_panel.current_colors) == 3
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_open_invalid_recipe_warns(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    path = tmp_path / "future.recipe.json"
+    path.write_text(json.dumps({"kind": "imagethemeextractor.recipe", "schema_version": 2}), encoding="utf-8")
+    win = MainWindow(preset_dir=tmp_path)
+    assert not win.open_recipe(path)
+    assert len(warnings) == 1 and "newer" in warnings[0][2]
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_open_palette_recipe_unloads_image(qapp, tmp_path, sample_image_path):
+    from imagethemeextractor.core.recipes import Recipe, save_recipe
+
+    recipe_path = save_recipe(
+        Recipe(
+            destination=tmp_path / "pal.json",
+            palette=((35, 39, 44), (213, 220, 230), (74, 111, 55), (39, 68, 39)),
+            num_colors=4,
+            theme_name="pal",
+            format="json-hex",
+        ),
+        tmp_path / "pal.recipe.json",
+    )
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.load_image(sample_image_path)
+    win.extract_button.click()
+    assert win.open_recipe(recipe_path)
+    assert win._image_path is None and not win.extract_button.isEnabled()
+    assert sorted(win.results_panel.current_colors) == sorted(
+        [(35, 39, 44), (213, 220, 230), (74, 111, 55), (39, 68, 39)]
+    )
+    assert win.results_panel.theme_name == "pal"
+    assert "--palette" in win.cli_command()
+    assert win.results_panel.default_export_path() == str(tmp_path / "pal.json")
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_open_recipe_keeps_stored_theme_name_with_bias(qapp, tmp_path, sample_image_path):
+    from imagethemeextractor.core.recipes import Recipe, save_recipe
+
+    recipe_path = save_recipe(
+        Recipe(destination=tmp_path / "plain.json", source=sample_image_path, num_colors=3,
+               theme_bias=ThemeBias.DARK, theme_name="plain"),
+        tmp_path / "plain.recipe.json",
+    )
+    win = MainWindow(preset_dir=tmp_path)
+    assert win.open_recipe(recipe_path)
+    assert win.current_theme_bias() is ThemeBias.DARK
+    assert win.results_panel.theme_name == "plain"
+    # A later Bias click still applies the suffix rule.
+    win.bias_buttons[ThemeBias.LIGHT].click()
+    assert win.results_panel.theme_name == "plain_light"
+
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
