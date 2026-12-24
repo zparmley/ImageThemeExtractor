@@ -28,7 +28,7 @@ This guide is a self-contained specification for consuming color themes exported
 
 ## 1. Output formats
 
-ImageThemeExtractor exports themes in four formats. The examples below are real, unmodified 6-color exports (`--colors 6 --bias dark --theme-name alpine_dark`) of the same palette.
+ImageThemeExtractor exports themes in five formats. Four of them carry the semantic roles directly; the fifth, `Ghostty Theme`, maps them onto a terminal theme (see 1.9). The examples below are real, unmodified 6-color exports (`--colors 6 --bias dark --theme-name alpine_dark`) of the same palette.
 
 | Format (GUI label) | CLI `--format` | File extension | Value representation |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ ImageThemeExtractor exports themes in four formats. The examples below are real,
 | `JSON (Hex)` | `json-hex` | `.json` | Uppercase 6-digit hex string `"#RRGGBB"` |
 | `Python (RGB)` | `python` | `.py` | 3-element integer tuple `(r, g, b)` (`0..255`) |
 | `CSS Variables` | `css` | `.css` | Uppercase 6-digit hex `#RRGGBB` in `:root` |
+| `Ghostty Theme` | `ghostty` | none | Lowercase 6-digit hex `#rrggbb` in Ghostty `key = value` lines |
 
 ### 1.1 JSON (RGB)
 
@@ -182,10 +183,20 @@ Neither case occurs in standard GUI or CLI exports, which always assign a 1-to-1
 
 ### 1.8 File extensions, default filenames, and clipboard payload
 
-- **Extensions:** `.json` for both JSON formats, `.py` for Python (RGB), `.css` for CSS Variables.
-- **CLI format inference:** When `--format` is omitted on the CLI, `.css` selects CSS Variables, `.py` selects Python (RGB), and any other extension (including `.json`) defaults to JSON (RGB).
+- **Extensions:** `.json` for both JSON formats, `.py` for Python (RGB), `.css` for CSS Variables, and no extension for Ghostty Theme (Ghostty looks themes up by bare file name).
+- **CLI format inference:** When `--format` is omitted on the CLI, `.css` selects CSS Variables, `.py` selects Python (RGB), and any other extension (including `.json`) defaults to JSON (RGB). Ghostty Theme is never inferred; pass `--format ghostty`.
 - **Default save filename (GUI):** Takes the theme name (or `"theme"` if blank), replaces runs of `<>:"/\|?*` and ASCII control characters (`0x00`–`0x1F`) with `_`, strips leading/trailing spaces and dots, falls back to `"theme"` if empty, and appends the extension unless the name already ends with it (case-insensitive).
 - **File vs. clipboard:** Saved files (GUI **Export** and CLI) end with a trailing newline (`\n`). The GUI **Copy** button places the exact same formatted text on the clipboard **without** a trailing newline. (Clicking an individual swatch card copies only its `#RRGGBB` hex code, not a theme.)
+
+### 1.9 Ghostty Theme
+
+A [Ghostty](https://ghostty.org) theme file: an optional `# <theme name>` comment, then `palette = N=#rrggbb` for ANSI colors 0–15, then `background`, `foreground`, `cursor-color`, `cursor-text`, `selection-background`, and `selection-foreground`. It does not contain role names. The colors are chosen as follows (`core/ghostty.py`):
+
+- `background` and `foreground` are the Background and Text roles.
+- ANSI 0/8 (black) and 7/15 (white) blend the darker and lighter of those two toward each other in OKLab, so they keep the theme's tint.
+- ANSI 1–6 (red, green, yellow, blue, magenta, cyan) reuse a palette color whose OKLCH hue is within 30° of the slot's hue (25°, 145°, 95°, 260°, 330°, 200°), ignoring Background, Text, and near-greys. Otherwise the color is made at the slot's hue with the palette's median chroma. Each is then darkened or lightened until it reaches 4.5:1 contrast with the background. Bright variants (9–14) move 0.08 OKLCH lightness further from the background, with 10% more chroma.
+- `cursor-color` is the Accent role adjusted to at least 3:1 against the background (Text if there is no Accent). `cursor-text` is whichever of background and foreground contrasts more with it.
+- `selection-background` is the Surface role when Text keeps 4.5:1 on it, otherwise a 22% blend from background toward foreground. `selection-foreground` is the foreground.
 
 ---
 

@@ -40,6 +40,7 @@ FORMAT_KEYS: dict[str, ExportFormat] = {
     "json-hex": ExportFormat.JSON_HEX,
     "python": ExportFormat.PYTHON_RGB,
     "css": ExportFormat.CSS_VARS,
+    "ghostty": ExportFormat.GHOSTTY,
 }
 MODIFIER_FIELDS = ("warmth", "saturation", "lightness", "depth")
 _DEFAULT_WEIGHTS = DistributionWeights(1.0, 1.0, 1.0)

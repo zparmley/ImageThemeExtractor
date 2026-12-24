@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Sequence
 
 from imagethemeextractor.core.color_space import rgb_to_hex
+from imagethemeextractor.core.ghostty import format_ghostty
 from imagethemeextractor.core.models import RGB
 from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
@@ -19,6 +20,7 @@ class ExportFormat(str, Enum):
     JSON_HEX = "JSON (Hex)"
     PYTHON_RGB = "Python (RGB)"
     CSS_VARS = "CSS Variables"
+    GHOSTTY = "Ghostty Theme"
 
 
 def export_extension(fmt: ExportFormat) -> str:
@@ -29,6 +31,8 @@ def export_extension(fmt: ExportFormat) -> str:
         return ".py"
     if fmt is ExportFormat.CSS_VARS:
         return ".css"
+    if fmt is ExportFormat.GHOSTTY:
+        return ""  # Ghostty finds themes by bare file name in ~/.config/ghostty/themes/
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -40,6 +44,8 @@ def export_file_filter(fmt: ExportFormat) -> str:
         return "Python Files (*.py);;All Files (*)"
     if fmt is ExportFormat.CSS_VARS:
         return "CSS Files (*.css);;All Files (*)"
+    if fmt is ExportFormat.GHOSTTY:
+        return "Ghostty Themes (*);;All Files (*)"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -49,7 +55,7 @@ def default_export_filename(theme_name: str | None, fmt: ExportFormat) -> str:
     raw = (theme_name or "").strip() or "theme"
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw).strip(" .")
     base = cleaned or "theme"
-    if base.lower().endswith(ext):
+    if not ext or base.lower().endswith(ext):
         return base
     return f"{base}{ext}"
 
@@ -113,6 +119,9 @@ def export_palette(
     theme_name: str | None = None,
 ) -> str:
     """Format an extracted color palette keyed by theme name and semantic role names."""
+    if fmt is ExportFormat.GHOSTTY:
+        return format_ghostty(colors, roles, theme_name)
+
     entries = _build_export_entries(colors, roles)
     resolved_name = (theme_name or "").strip() or "theme"
 

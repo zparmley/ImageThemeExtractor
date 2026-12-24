@@ -582,3 +582,33 @@ Added `INTEGRATE.md` at the repository root as a self-contained specification fo
 - `INTEGRATE.md` — Created self-contained theme integration specification with verified CLI examples and tested Python and TypeScript reference code.
 - `README.md` — Added a link to `INTEGRATE.md` under `Documentation`.
 - `BuildLog.md` — Recorded this session entry.
+
+## 2026-12-24.0 Add Ghostty Theme export format
+
+Author: claude-code/claude-opus-5-5
+Areas: core, cli, ui, tests, docs
+
+### Summary
+
+Added a fifth export format, `Ghostty Theme` (`--format ghostty`), that writes a Ghostty terminal theme: 16 ANSI `palette` colors plus `background`, `foreground`, `cursor-color`, `cursor-text`, `selection-background`, and `selection-foreground`.
+
+### Outcomes
+
+- `core/ghostty.py` maps the semantic roles onto terminal slots. The GUI format list, recipes, the CLI, and the CLI Command dialog pick up the format through `ExportFormat` and `FORMAT_KEYS`.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes. Rendered CLI exports of a test photo at 2, 6, and 16 colors with Light and Dark bias and checked them visually.
+
+### Decisions
+
+- **D-034**: Ghostty ANSI colors 1–6 reuse a palette color within 30° OKLCH hue of the slot, else are made at the slot hue. Every ANSI hue color reaches 4.5:1 against the background, and bright variants sit further from the background. Background and Text are excluded from hue matching because they already supply black, white, and the foreground. In one test export the pale pink Text color was matched as magenta before this rule.
+- **D-035**: Ghostty Theme files have no extension, because Ghostty resolves `theme = <name>` to a file of that exact name in `~/.config/ghostty/themes/`. The CLI never infers the format from the destination.
+
+### Findings
+
+- On a 2-color palette with a saturated Light background, the 4.5:1 rule pushes ANSI 1–6 and the bright variants close to black. The output stays legible, but hue is weak. A palette with more colors or Dark bias gives better terminal themes.
+
+### Changelog
+
+- `src/imagethemeextractor/core/ghostty.py` — New role-to-terminal mapping and formatter.
+- `src/imagethemeextractor/core/exporters.py`, `core/recipes.py` — Added `ExportFormat.GHOSTTY` and the `ghostty` format key; extensionless default filename.
+- `tests/test_ghostty.py` — Output shape, role use, legibility across scenes and biases, synthesized hues, hue reuse, and file naming.
+- `README.md`, `INTEGRATE.md` — Documented the format and its color choices.
