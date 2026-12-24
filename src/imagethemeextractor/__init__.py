@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from imagethemeextractor.core.app_paths import migrate_legacy_data
+
+APP_ICON_PATH = Path(__file__).parent / "assets" / "app_icon.png"
 
 _APP_STYLESHEET = """
 QMainWindow, QWidget {
@@ -71,13 +74,16 @@ QComboBox, QSpinBox, QLineEdit {
 
 def main() -> None:
     """Launch the ImageThemeExtractor PySide6 desktop GUI."""
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
+
     from imagethemeextractor.ui.main_window import MainWindow
 
     app = QApplication.instance()
     owns_app = app is None
     if app is None:
         app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(APP_ICON_PATH)))  # also the macOS Dock / Cmd-Tab icon
     app.setStyle("Fusion")
     app.setStyleSheet(_APP_STYLESHEET)
 
