@@ -52,6 +52,19 @@ class DistributionWeights:
 DistributionWeights.BALANCED = DistributionWeights(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
 
 
+class ExtractionDriver(str, Enum):
+    """What drives color selection.
+
+    BALANCE: pick N colors for the image's overall balance (the Dominant / Disparate /
+    Gradient triangle), then assign semantic roles to them.
+    SLOTS: fill each semantic role directly from the image; the triangle ranks candidates
+    within each role.
+    """
+
+    BALANCE = "balance"
+    SLOTS = "slots"
+
+
 @dataclass(frozen=True)
 class ExtractionConfig:
     """Configuration for extracting a theme palette from an image."""
@@ -60,8 +73,10 @@ class ExtractionConfig:
     weights: DistributionWeights = DistributionWeights.BALANCED
     seed: int = 42
     theme_bias: ThemeBias = ThemeBias.OFF
+    driver: ExtractionDriver = ExtractionDriver.BALANCE
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "driver", ExtractionDriver(self.driver))
         if not (MIN_COLORS <= self.num_colors <= MAX_COLORS):
             raise ValueError(
                 f"num_colors must be between {MIN_COLORS} and {MAX_COLORS}, got {self.num_colors}"
@@ -118,6 +133,7 @@ class PaletteResult:
     raw_colors: list[RGB]
     prominences: list[float]
     config: ExtractionConfig
+    roles: tuple[str, ...] | None = None  # set by slot-driven extraction: role of each color
 
 
 @dataclass(frozen=True)

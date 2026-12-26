@@ -612,3 +612,40 @@ Added a fifth export format, `Ghostty Theme` (`--format ghostty`), that writes a
 - `src/imagethemeextractor/core/exporters.py`, `core/recipes.py` — Added `ExportFormat.GHOSTTY` and the `ghostty` format key; extensionless default filename.
 - `tests/test_ghostty.py` — Output shape, role use, legibility across scenes and biases, synthesized hues, hue reuse, and file naming.
 - `README.md`, `INTEGRATE.md` — Documented the format and its color choices.
+
+## 2026-12-26.0 Slot-driven extraction and the Driver control
+
+Author: claude-code/claude-opus-5-5
+Areas: core, cli, ui, tests, docs
+
+### Summary
+
+Added a second extraction driver. `Balance` is the existing extraction. `Slots` fills each semantic role directly from the image. The user selects the driver with a new **Driver** row (Balance | Slots) under **Bias**. The driver travels through presets, recipes, the CLI (`--driver`), and the CLI Command dialog. The terminal slot prototype (`extract_terminal_slots`) is committed but not wired into the app.
+
+### Outcomes
+
+- `core/slot_extraction.py`: `extract_terminal_slots` (Ghostty slots, prototype) and `extract_ui_slots` (the 16 UI roles). `ExtractionDriver` and `ExtractionConfig.driver` in `core/models.py`. `PaletteResult.roles` holds slot roles. `core/extractor.py` `run_extraction` dispatches on the driver.
+- Rendered side-by-side comparisons of the app's Example Scene for Balance and Slots on 8 photos (8 and 16 colors, Light and Dark). Slots kept the photos' tints and found accents that Balance missed (for example the insect's orange on a grey deck).
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes (268 tests).
+
+### Decisions
+
+- **D-036**: The export format never changes or suggests the driver. The user chooses it explicitly. The developer expects to make Slots the default if results stay better.
+- **D-037**: A slot role takes the image cluster that needs the least change to meet its constraint, then moves only lightness (chroma is capped for neutral roles). Hue stays the image's. Accent roles accept larger lightness changes in exchange for chroma.
+- **D-038**: A missing terminal hue is nudged: the nearest populated image hue is rotated in OKLCH to within 5° of the slot hue, keeping its lightness and chroma, with a chroma floor at the image's 60th percentile. Inventing a color from the image's median lightness and chroma looked flatter.
+- **D-039**: In Slots mode the slots define the roles. Extract clears custom roles, Auto Roles restores slot roles, and a lock pins a role's color. A Bias change does not reassign roles; the status bar asks for a new Extract.
+- **D-040**: Slot `Shadow` is always darker than `Background`. Balance role assignment still uses the lightest leftover color under Dark bias.
+
+### Findings
+
+- K-Means splits a small vivid subject across several clusters below the 0.15% noise floor. Slot extraction keeps vivid clusters (chroma ≥ 0.08) down to 0.05%.
+- In Light mode, scoring by distance from the background picked near-black colors that lost their hue. ANSI colors are now capped at 0.10 L past the 4.5:1 point.
+- The Extract Results swatch cards overlap at 8 or more colors when the window is 720 px tall. This happens with or without this change.
+
+### Changelog
+
+- `src/imagethemeextractor/core/slot_extraction.py` — Terminal and UI slot extraction.
+- `src/imagethemeextractor/core/models.py`, `core/extractor.py`, `core/presets.py`, `core/recipes.py`, `cli.py` — Driver field, `run_extraction`, persistence, and `--driver`.
+- `src/imagethemeextractor/ui/main_window.py` — Driver control, slot roles, locks, bias and status handling.
+- `tests/test_slot_extraction.py`, `tests/test_driver.py` — Slot behavior and driver wiring.
+- `README.md` — Driver feature, CLI default, and recipe field.

@@ -469,8 +469,13 @@ def extract_ui_slots(
     weights: DistributionWeights | None = None,
     keep_mask: Image.Image | None = None,
     seed: int = 42,
+    locked: dict[int, RGB] | None = None,
 ) -> UiSlots:
-    """Fill the active semantic roles for `num_colors` (2..16) directly from the image."""
+    """Fill the active semantic roles for `num_colors` (2..16) directly from the image.
+
+    `locked` maps a 0-based swatch index (= position in the active role order) to a color
+    that role must keep; later roles are fitted around it.
+    """
     from imagethemeextractor.core.theme_roles import active_roles_for_count
 
     roles = list(active_roles_for_count(num_colors))
@@ -505,9 +510,19 @@ def extract_ui_slots(
     accent_hues: list[float] = []
     used: set[int] = set()
     sources: dict[str, SlotColor] = {}
+    locked_by_role = {roles[i]: tuple(int(v) for v in rgb) for i, rgb in (locked or {}).items() if 0 <= i < len(roles)}
     for role in roles:
         spec = specs[role]
         chromatic = role in CHROMATIC_ROLES
+        if role in locked_by_role:
+            rgb = locked_by_role[role]
+            chosen[role] = rgb  # type: ignore[assignment]
+            chosen_lab.append(srgb_to_oklab(np.array(rgb, dtype=np.uint8)))
+            if chromatic:
+                accent_labs.append(chosen_lab[-1])
+                accent_hues.append(math.degrees(float(oklab_to_oklch(chosen_lab[-1])[2])) % 360.0)
+            sources[role] = SlotColor(rgb, "found", "locked")  # type: ignore[arg-type]
+            continue
         if role == "Shadow":
             shadow_away = -1.0  # always darker than the background
             fitted = [_fit_role(spec, c, chosen, shadow_away) for c in cands]
@@ -548,7 +563,7 @@ def extract_ui_slots(
 
         i = int(np.argmax(score))
         rgb = fitted_rgb[i]
-        while rgb in chosen.values():  # exported colors must all differ
+        while rgb in chosen.values() or rgb in locked_by_role.values():  # exported colors must all differ
             L, C, H = fitted[i]
             fitted[i] = (min(1.0, max(0.0, L + 0.01 * away)), C, H)
             rgb = oklch_to_srgb_gamut_mapped(*fitted[i])

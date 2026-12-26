@@ -26,6 +26,7 @@ from imagethemeextractor.core.models import (
     ColorExclusion,
     DistributionWeights,
     ExtractionConfig,
+    ExtractionDriver,
     ModifierConfig,
     ThemeBias,
 )
@@ -111,6 +112,7 @@ class Recipe:
     seed: int = 42
     theme_bias: ThemeBias = ThemeBias.OFF
     weights: DistributionWeights = _DEFAULT_WEIGHTS
+    driver: ExtractionDriver = ExtractionDriver.BALANCE
     exclude_background: bool = False
     exclude_colors: tuple[ColorExclusion, ...] = ()
     locks: tuple[tuple[int, RGB], ...] = ()
@@ -135,6 +137,7 @@ class Recipe:
         if isinstance(self.seed, bool) or not isinstance(self.seed, int) or self.seed < 0:
             raise ValueError(f"seed must be a nonnegative integer, got {self.seed!r}")
         object.__setattr__(self, "theme_bias", ThemeBias(self.theme_bias))
+        object.__setattr__(self, "driver", ExtractionDriver(self.driver))
         w = self.weights
         if any(not math.isfinite(v) or v < 0 for v in (w.dominant, w.disparate, w.gradient)):
             raise ValueError("Weights must be finite and nonnegative")
@@ -179,7 +182,7 @@ class Recipe:
 
     @property
     def extraction_config(self) -> ExtractionConfig:
-        return ExtractionConfig(self.num_colors, self.weights, self.seed, self.theme_bias)
+        return ExtractionConfig(self.num_colors, self.weights, self.seed, self.theme_bias, self.driver)
 
     @property
     def lock_map(self) -> dict[int, RGB]:
@@ -212,6 +215,7 @@ class Recipe:
             "disparate": self.weights.disparate,
             "gradient": self.weights.gradient,
         }
+        data["driver"] = self.driver.value
         data["exclude_background"] = self.exclude_background
         data["exclude_colors"] = [
             {"color": rgb_to_hex(e.color), "threshold": e.threshold} for e in self.exclude_colors
@@ -322,6 +326,12 @@ class Recipe:
         except ValueError:
             raise ValueError(f"Invalid theme_bias {bias_raw!r}; expected off, light, or dark") from None
 
+        driver_raw = data.get("driver", ExtractionDriver.BALANCE.value)
+        try:
+            driver = ExtractionDriver(str(driver_raw).strip().lower())
+        except ValueError:
+            raise ValueError(f"Invalid driver {driver_raw!r}; expected balance or slots") from None
+
         result = data.get("result")
         result_colors = None
         created_at = None
@@ -338,6 +348,7 @@ class Recipe:
             seed=data.get("seed", 42),
             theme_bias=theme_bias,
             weights=weights,
+            driver=driver,
             exclude_background=exclude_background,
             exclude_colors=exclusions,
             locks=tuple(locks),
@@ -405,6 +416,8 @@ def recipe_cli_args(recipe: Recipe, format_path: Callable[[Path], str]) -> list[
         args += ["--source", format_path(recipe.source), "--colors", str(recipe.num_colors),
                  "--seed", str(recipe.seed), "--bias", recipe.theme_bias.value, "--weights",
                  str(w.dominant), str(w.disparate), str(w.gradient)]
+        if recipe.driver is ExtractionDriver.SLOTS:
+            args += ["--driver", recipe.driver.value]
         if recipe.exclude_background:
             args.append("--exclude-background")
         for excl in recipe.exclude_colors:
@@ -427,11 +440,12 @@ def render_recipe(recipe: Recipe) -> str:
 
     from imagethemeextractor.core.background import detect_foreground
     from imagethemeextractor.core.color_exclusions import build_color_exclusion_mask, combine_keep_masks
-    from imagethemeextractor.core.extractor import extract_palette
+    from imagethemeextractor.core.extractor import run_extraction
     from imagethemeextractor.core.modifiers import apply_modifiers
     from imagethemeextractor.core.theme_roles import assign_theme_roles
 
     config = recipe.extraction_config
+    slot_roles = None
     if recipe.palette is not None:
         raw = list(recipe.palette)
     else:
@@ -441,7 +455,13 @@ def render_recipe(recipe: Recipe) -> str:
             exclusions = list(recipe.exclude_colors)
             color_mask = build_color_exclusion_mask(image, exclusions) if exclusions else None
             mask = combine_keep_masks(bg_mask, color_mask)
-            raw = extract_palette(image, config, recipe.lock_map, keep_mask=mask).raw_colors
+            result = run_extraction(image, config, recipe.lock_map, keep_mask=mask)
+            raw, slot_roles = result.raw_colors, result.roles
     colors = apply_modifiers(raw, recipe.modifiers)
-    roles = list(recipe.roles) if recipe.roles is not None else assign_theme_roles(colors, config.theme_bias).role_by_index
+    if recipe.roles is not None:
+        roles = list(recipe.roles)
+    elif slot_roles is not None:
+        roles = list(slot_roles)  # slot-driven: each color was chosen for its role
+    else:
+        roles = assign_theme_roles(colors, config.theme_bias).role_by_index
     return export_palette(colors, FORMAT_KEYS[recipe.effective_format()], roles, recipe.effective_theme_name())

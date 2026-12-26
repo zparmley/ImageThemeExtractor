@@ -14,7 +14,7 @@ from imagethemeextractor.core.color_space import (
     oklch_to_srgb_gamut_mapped,
     srgb_to_oklab,
 )
-from imagethemeextractor.core.models import ExtractionConfig, PaletteResult, RGB, ThemeBias
+from imagethemeextractor.core.models import ExtractionConfig, ExtractionDriver, PaletteResult, RGB, ThemeBias
 
 
 def load_image_pixels(
@@ -388,3 +388,35 @@ def extract_palette(
             final_prominences.append(prom_val)
 
     return PaletteResult(raw_colors=final_colors, prominences=final_prominences, config=config)
+
+
+def run_extraction(
+    source: Path | str | Image.Image,
+    config: ExtractionConfig,
+    locked_colors: dict[int, RGB] | None = None,
+    *,
+    keep_mask: Image.Image | None = None,
+) -> PaletteResult:
+    """Extract with the driver in `config`: balance (`extract_palette`) or slots.
+
+    Slot-driven results carry `roles`, one per color in swatch order; locks pin a role's color.
+    """
+    if config.driver is not ExtractionDriver.SLOTS:
+        return extract_palette(source, config, locked_colors, keep_mask=keep_mask)
+    from imagethemeextractor.core.slot_extraction import extract_ui_slots
+
+    slots = extract_ui_slots(
+        source,
+        config.num_colors,
+        config.theme_bias,
+        weights=config.weights,
+        keep_mask=keep_mask,
+        seed=config.seed,
+        locked=locked_colors,
+    )
+    return PaletteResult(
+        raw_colors=list(slots.colors),
+        prominences=[0.0] * len(slots.colors),
+        config=config,
+        roles=tuple(slots.roles),
+    )

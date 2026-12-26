@@ -10,6 +10,7 @@ from .core.models import (
     MIN_COLORS,
     ColorExclusion,
     DistributionWeights,
+    ExtractionDriver,
     ModifierConfig,
     ThemeBias,
 )
@@ -96,6 +97,8 @@ def _recipe_from_args(args: argparse.Namespace, base: Recipe | None) -> Recipe:
         fields["theme_bias"] = ThemeBias(args.bias)
     if args.seed is not None:
         fields["seed"] = args.seed
+    if args.driver is not None:
+        fields["driver"] = ExtractionDriver(args.driver)
     if args.exclude_background is not None:
         fields["exclude_background"] = args.exclude_background
     if args.exclude_color is not None:
@@ -138,6 +141,12 @@ def main(argv=None):
                         metavar=("DOMINANT", "DISPARATE", "GRADIENT"), help="Defaults to 1 1 1")
     parser.add_argument("--bias", choices=[bias.value for bias in ThemeBias], help="Defaults to off")
     parser.add_argument("--seed", type=int, help="Defaults to 42")
+    parser.add_argument(
+        "--driver",
+        choices=[d.value for d in ExtractionDriver],
+        help="balance: pick colors for the image's balance, then assign roles (default). "
+        "slots: fill each role directly from the image",
+    )
     parser.add_argument("--exclude-background", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument(
         "--exclude-color",

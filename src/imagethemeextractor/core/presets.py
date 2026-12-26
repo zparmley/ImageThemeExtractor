@@ -13,6 +13,7 @@ from imagethemeextractor.core.models import (
     RGB,
     DistributionWeights,
     ExtractionConfig,
+    ExtractionDriver,
     ModifierConfig,
     ThemeBias,
 )
@@ -73,6 +74,7 @@ class ThemePreset:
                 },
                 "seed": self.extraction.seed,
                 "theme_bias": self.extraction.theme_bias.value,
+                "driver": self.extraction.driver.value,
             },
             "modifiers": {
                 "warmth": self.modifiers.warmth,
@@ -112,6 +114,7 @@ class ThemePreset:
             weights=weights,
             seed=int(ext_data.get("seed", 42)),
             theme_bias=theme_bias,
+            driver=ExtractionDriver(str(ext_data.get("driver", ExtractionDriver.BALANCE.value)).strip().lower()),
         )
         modifiers = ModifierConfig(
             warmth=float(mod_data.get("warmth", 0.0)),

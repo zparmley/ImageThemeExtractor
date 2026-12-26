@@ -44,7 +44,7 @@ from imagethemeextractor.core.color_exclusions import (
 )
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.exporters import ExportFormat
-from imagethemeextractor.core.extractor import extract_palette
+from imagethemeextractor.core.extractor import run_extraction
 from imagethemeextractor.core.models import (
     DEFAULT_EXCLUSION_THRESHOLD,
     MAX_COLORS,
@@ -53,6 +53,7 @@ from imagethemeextractor.core.models import (
     ColorExclusion,
     DistributionWeights,
     ExtractionConfig,
+    ExtractionDriver,
     ModifierConfig,
     PaletteResult,
     ThemeAssignment,
@@ -333,6 +334,39 @@ class MainWindow(QMainWindow):
         self.bias_group.buttonClicked.connect(self._on_bias_changed)
         controls_col.addLayout(bias_row)
 
+        # Extraction driver: Balance (pick colors, then assign roles) | Slots (fill each role)
+        driver_row = QHBoxLayout()
+        driver_row.setSpacing(4)
+        driver_lbl = QLabel("Driver")
+        driver_lbl.setMinimumWidth(68)
+        driver_row.addWidget(driver_lbl)
+        self.driver_group = QButtonGroup(self)
+        self.driver_group.setExclusive(True)
+        self.driver_buttons: dict[ExtractionDriver, QPushButton] = {}
+        for driver_opt, title, tip in (
+            (
+                ExtractionDriver.BALANCE,
+                "Balance",
+                "Pick colors that represent the image's overall balance, then assign roles to them.",
+            ),
+            (
+                ExtractionDriver.SLOTS,
+                "Slots",
+                "Fill each role (Background, Text, Accent…) directly from the image, nudging "
+                "colors only as far as each role needs. The triangle ranks candidates within a role.",
+            ),
+        ):
+            btn = QPushButton(title)
+            btn.setCheckable(True)
+            btn.setChecked(driver_opt is ExtractionDriver.BALANCE)
+            btn.setStyleSheet(bias_btn_style)
+            btn.setToolTip(tip)
+            self.driver_group.addButton(btn)
+            self.driver_buttons[driver_opt] = btn
+            driver_row.addWidget(btn, stretch=1)
+        self.driver_group.buttonClicked.connect(self._on_driver_changed)
+        controls_col.addLayout(driver_row)
+
         # Post-extraction OKLCH modifiers
         self.modifier_sliders: dict[str, QSlider] = {}
         self._modifier_labels: dict[str, QLabel] = {}
@@ -452,6 +486,24 @@ class MainWindow(QMainWindow):
         self._custom_role_by_index = None
         if self._raw_result is not None:
             self._refresh_modified_palette()
+            if self._raw_result.roles is not None and self._raw_result.config.theme_bias is not bias:
+                # Slot colors were chosen for a bias; reassigning roles alone would undo that.
+                self.statusBar().showMessage("Click Extract to refill the slots for this bias")
+
+    def current_driver(self) -> ExtractionDriver:
+        for driver_opt, btn in self.driver_buttons.items():
+            if btn.isChecked():
+                return driver_opt
+        return ExtractionDriver.BALANCE
+
+    def set_driver(self, driver: ExtractionDriver) -> None:
+        self.driver_group.blockSignals(True)
+        self.driver_buttons[driver].setChecked(True)
+        self.driver_group.blockSignals(False)
+
+    def _on_driver_changed(self, _button: QPushButton) -> None:
+        if self._raw_result is not None and self._raw_result.config.driver is not self.current_driver():
+            self.statusBar().showMessage(f"Click Extract to fill the palette with the {self.current_driver().value} driver")
 
     def current_extraction_config(self) -> ExtractionConfig:
         return ExtractionConfig(
@@ -459,6 +511,7 @@ class MainWindow(QMainWindow):
             weights=self.ternary_picker.weights,
             seed=self._seed,
             theme_bias=self.current_theme_bias(),
+            driver=self.current_driver(),
         )
 
     def current_modifier_config(self) -> ModifierConfig:
@@ -540,6 +593,7 @@ class MainWindow(QMainWindow):
         self.color_count_spin.setValue(preset.extraction.num_colors)
         self.ternary_picker.set_weights(preset.extraction.weights, emit_signal=False)
         self.set_theme_bias(preset.extraction.theme_bias)
+        self.set_driver(preset.extraction.driver)
         self._set_modifier_sliders(preset.modifiers)
         self._locked_raw_colors.clear()
         self._custom_role_by_index = (
@@ -769,7 +823,10 @@ class MainWindow(QMainWindow):
         self._locked_raw_colors = {
             idx: rgb for idx, rgb in self._locked_raw_colors.items() if 0 <= idx < config.num_colors
         }
-        if self._custom_role_by_index is not None and len(self._custom_role_by_index) != config.num_colors:
+        if self._custom_role_by_index is not None and (
+            len(self._custom_role_by_index) != config.num_colors or config.driver is ExtractionDriver.SLOTS
+        ):
+            # In slot mode every color is chosen for its role, so the slots define the roles.
             self._custom_role_by_index = None
 
         exclusions = self.color_exclusions.exclusions()
@@ -777,7 +834,7 @@ class MainWindow(QMainWindow):
         color_mask = build_color_exclusion_mask(self._pil_image, exclusions) if exclusions else None
         keep_mask = combine_keep_masks(bg_mask, color_mask)
         try:
-            self._raw_result = extract_palette(
+            self._raw_result = run_extraction(
                 self._pil_image,
                 config,
                 locked_colors=self._locked_raw_colors or None,
@@ -793,14 +850,18 @@ class MainWindow(QMainWindow):
         self._refresh_modified_palette()
         name = self._image_path.name if self._image_path is not None else "image"
         lock_note = f" ({len(self._locked_raw_colors)} locked)" if self._locked_raw_colors else ""
-        self.statusBar().showMessage(f"Extracted {config.num_colors} colors from {name}{lock_note}")
+        what = "Filled {} slots" if config.driver is ExtractionDriver.SLOTS else "Extracted {} colors"
+        self.statusBar().showMessage(f"{what.format(config.num_colors)} from {name}{lock_note}")
 
     def _refresh_modified_palette(self) -> None:
         if self._raw_result is None:
             return
         modified = apply_modifiers(self._raw_result.raw_colors, self.current_modifier_config())
+        slot_roles = self._raw_result.roles
         if self._custom_role_by_index is not None and len(self._custom_role_by_index) == len(modified):
             assignment = build_theme_assignment(modified, self._custom_role_by_index)
+        elif slot_roles is not None and len(slot_roles) == len(modified):
+            assignment = build_theme_assignment(modified, list(slot_roles))
         else:
             assignment = assign_theme_roles(modified, theme_bias=self.current_theme_bias())
 
@@ -855,6 +916,7 @@ class MainWindow(QMainWindow):
         self.color_count_spin.setValue(4)
         self.ternary_picker.set_weights(DistributionWeights.BALANCED, emit_signal=False)
         self.set_theme_bias(ThemeBias.OFF)
+        self.set_driver(ExtractionDriver.BALANCE)
         self._set_modifier_sliders(ModifierConfig())
         self._locked_raw_colors.clear()
         self._custom_role_by_index = None
@@ -878,6 +940,7 @@ class MainWindow(QMainWindow):
             seed=config.seed,
             theme_bias=config.theme_bias,
             weights=config.weights,
+            driver=config.driver,
             modifiers=self.current_modifier_config(),
             roles=tuple(panel.current_roles),
             theme_name=panel.theme_name or "theme",
@@ -1023,6 +1086,7 @@ class MainWindow(QMainWindow):
         self.color_count_spin.setValue(recipe.num_colors)
         self.ternary_picker.set_weights(recipe.weights, emit_signal=False)
         self.set_theme_bias(recipe.theme_bias)
+        self.set_driver(recipe.driver)
         self._seed = recipe.seed
         self._set_modifier_sliders(recipe.modifiers)
         self.color_exclusions.clear()
