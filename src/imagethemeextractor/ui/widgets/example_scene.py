@@ -53,7 +53,7 @@ class ExampleSceneWidget(QWidget):
         canvas_layout.setContentsMargins(16, 14, 16, 14)
         canvas_layout.setSpacing(10)
 
-        self._empty_label = QLabel("Extract a palette to preview your colors in a miniature UI scene.")
+        self._empty_label = QLabel(self.EMPTY_MESSAGE)
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setWordWrap(True)
         canvas_layout.addWidget(self._empty_label)
@@ -180,9 +180,12 @@ class ExampleSceneWidget(QWidget):
     def set_title(self, title: str) -> None:
         self._headline.setText(title.strip() or "Mountain Lake Expedition")
 
-    def clear(self) -> None:
+    EMPTY_MESSAGE = "Extract a palette to preview your colors in a miniature UI scene."
+
+    def clear(self, message: str | None = None) -> None:
         self._colors = []
         self._assignment = None
+        self._empty_label.setText(message or self.EMPTY_MESSAGE)
         self._empty_label.show()
         self._card.hide()
         self._accent3_chip.hide()

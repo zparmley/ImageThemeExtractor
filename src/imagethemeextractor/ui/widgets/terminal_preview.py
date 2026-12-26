@@ -36,10 +36,13 @@ def _qc(rgb: RGB) -> QColor:
 class TerminalPreviewWidget(QWidget):
     """Paints a tab bar, shell output, a selection, the cursor and the 16 ANSI swatches."""
 
+    EMPTY_MESSAGE = "Extract with the Terminal driver to preview a terminal theme."
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._colors: dict[str, object] | None = None
         self._title = ""
+        self._message = self.EMPTY_MESSAGE
         self.setMinimumSize(280, 220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -51,8 +54,9 @@ class TerminalPreviewWidget(QWidget):
         self._title = title
         self.update()
 
-    def clear(self) -> None:
+    def clear(self, message: str | None = None) -> None:
         self._colors = None
+        self._message = message or self.EMPTY_MESSAGE
         self.update()
 
     def colors(self) -> dict[str, object] | None:
@@ -74,8 +78,8 @@ class TerminalPreviewWidget(QWidget):
         if self._colors is None:
             p.fillPath(clip, QColor(242, 244, 247))
             p.setPen(QColor(115, 122, 134))
-            p.drawText(frame, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
-                       "Extract with the Terminal driver to preview a terminal theme.")
+            p.drawText(frame.adjusted(16, 0, -16, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       self._message)
             p.end()
             return
 

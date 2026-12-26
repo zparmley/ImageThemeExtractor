@@ -715,3 +715,31 @@ Added a third extraction driver, **Terminal** (`--driver terminal`). The driver 
 - `src/imagethemeextractor/ui/widgets/results_panel.py`, `ui/main_window.py` — Fixed slot labels, the Terminal driver button, and the preview stack.
 - `tests/test_terminal_driver.py` — Core, exports, locks, cursor, recipe, preset, CLI, and window.
 - `README.md`, `INTEGRATE.md` — Documented the Terminal driver and terminal palette keys.
+
+## 2026-12-26.3 Clear the preview when extraction settings change
+
+Author: claude-code/claude-opus-5-5
+Areas: ui, tests, docs
+
+### Summary
+
+When a setting that Extract depends on changes, the Example Scene or Terminal Preview now shows "Settings changed. Click Extract to update the preview." until the next Extract. Before this change, the color count and the triangle changed nothing on screen, and a Bias change in Balance mode reassigned roles on colors extracted for the old bias.
+
+### Outcomes
+
+- The window records the inputs of each extraction: palette size, weights, seed, bias, driver, Exclude Background, and excluded colors. `MainWindow.preview_is_stale()` compares those inputs with the current settings. Changing a setting back restores the preview.
+- The swatches stay visible, because they hold the locks for the next extraction. Modifiers and role swaps still update the preview immediately.
+- Saved palettes from presets and recipes (no source image) are never stale.
+- Fixed: a saved 22-color terminal palette opened from a preset or a recipe was given UI roles. Such palettes now keep their terminal slots.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes (321 tests).
+
+### Decisions
+
+- **D-046**: A stale preview is cleared, not dimmed. The swatches are kept. Clearing makes the stale state clear to see, and the swatches must stay because locks live on them.
+
+### Changelog
+
+- `src/imagethemeextractor/ui/main_window.py` — `_extraction_inputs`, `preview_is_stale`, `_on_extraction_input_changed`, and terminal roles for saved palettes.
+- `src/imagethemeextractor/ui/widgets/example_scene.py`, `ui/widgets/terminal_preview.py` — `clear(message)`.
+- `tests/test_stale_preview.py` — Each setting clears and restores the preview, modifiers and roles do not clear it, the Terminal Preview clears too, and saved palettes are never stale.
+- `README.md` — Documented the stale preview.

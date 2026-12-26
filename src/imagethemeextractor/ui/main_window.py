@@ -73,6 +73,7 @@ from imagethemeextractor.core.recipes import (
 )
 from imagethemeextractor.core.theme_names import apply_bias_suffix
 from imagethemeextractor.core.theme_roles import (
+    TERMINAL_ROLES,
     is_terminal_roles,
     assign_theme_roles,
     build_theme_assignment,
@@ -147,6 +148,8 @@ class MainWindow(QMainWindow):
         self._mask_pool.setMaxThreadCount(1)
         self._extracted_with_mask = False
         self._extracted_exclusions: list[ColorExclusion] = []
+        # What the shown palette was extracted from; None for saved palettes (nothing to re-extract).
+        self._extracted_inputs: tuple | None = None
         self._repick_index: int | None = None
         self._extraction_locks: dict[int, RGB] = {}
         self._raw_result: PaletteResult | None = None
@@ -288,6 +291,7 @@ class MainWindow(QMainWindow):
         body.setSpacing(12)
 
         self.ternary_picker = TernaryPickerWidget()
+        self.ternary_picker.weightsChanged.connect(self._on_extraction_input_changed)
         body.addWidget(self.ternary_picker, stretch=5)
 
         controls_col = QVBoxLayout()
@@ -306,6 +310,7 @@ class MainWindow(QMainWindow):
         self.color_count_spin.setValue(4)
         self.color_count_slider.valueChanged.connect(self.color_count_spin.setValue)
         self.color_count_spin.valueChanged.connect(self.color_count_slider.setValue)
+        self.color_count_spin.valueChanged.connect(self._on_extraction_input_changed)
         count_row.addWidget(count_lbl)
         count_row.addWidget(self.color_count_slider, stretch=1)
         count_row.addWidget(self.color_count_spin)
@@ -527,6 +532,7 @@ class MainWindow(QMainWindow):
 
     def _on_driver_changed(self, _button: QPushButton) -> None:
         self._sync_count_controls()
+        self._on_extraction_input_changed()
         if self._raw_result is not None and self._raw_result.config.driver is not self.current_driver():
             self.statusBar().showMessage(f"Click Extract to fill the palette with the {self.current_driver().value} driver")
 
@@ -640,7 +646,9 @@ class MainWindow(QMainWindow):
                 raw_colors=list(preset.colors),
                 prominences=[0.0] * len(preset.colors),
                 config=preset.extraction,
+                roles=TERMINAL_ROLES if preset.extraction.driver is ExtractionDriver.TERMINAL else None,
             )
+            self._extracted_inputs = None
             self.results_panel.set_theme_name(apply_bias_suffix(preset.name, preset.extraction.theme_bias))
             self._refresh_modified_palette()
             self.statusBar().showMessage(f"Loaded saved palette from preset '{preset.name}'", 3000)
@@ -817,6 +825,7 @@ class MainWindow(QMainWindow):
                 job.signals.finished.connect(self._mask_ready)
                 self._mask_pool.start(job)
         self._refresh_mask_preview()
+        self._on_extraction_input_changed()
         if self.extract_button.isEnabled():
             self.statusBar().showMessage("Click Extract to update the palette")
 
@@ -841,6 +850,7 @@ class MainWindow(QMainWindow):
 
     def _on_color_exclusions_changed(self) -> None:
         self._refresh_mask_preview()
+        self._on_extraction_input_changed()
         if self.extract_button.isEnabled():
             self.statusBar().showMessage("Click Extract to update the palette")
 
@@ -878,22 +888,54 @@ class MainWindow(QMainWindow):
         self._extraction_locks = self._locked_raw_colors.copy()
         self._extracted_with_mask = self.exclude_background.isChecked()
         self._extracted_exclusions = list(exclusions)
+        self._extracted_inputs = self._extraction_inputs()
         self._refresh_modified_palette()
         name = self._image_path.name if self._image_path is not None else "image"
         lock_note = f" ({len(self._locked_raw_colors)} locked)" if self._locked_raw_colors else ""
         what = "Extracted {} colors" if config.driver is ExtractionDriver.BALANCE else "Filled {} slots"
         self.statusBar().showMessage(f"{what.format(config.palette_size)} from {name}{lock_note}")
 
+    STALE_PREVIEW_MESSAGE = "Settings changed. Click Extract to update the preview."
+
+    def _extraction_inputs(self) -> tuple:
+        """Every setting that changes what Extract produces (modifiers and roles do not)."""
+        config = self.current_extraction_config()
+        return (
+            config.palette_size,
+            config.weights,
+            config.seed,
+            config.theme_bias,
+            config.driver,
+            self.exclude_background.isChecked(),
+            tuple(self.color_exclusions.exclusions()),
+        )
+
+    def preview_is_stale(self) -> bool:
+        """True when the shown palette no longer matches the settings Extract would use."""
+        return (
+            self._raw_result is not None
+            and self._extracted_inputs is not None
+            and self._extracted_inputs != self._extraction_inputs()
+        )
+
+    def _on_extraction_input_changed(self, *_args: object) -> None:
+        if self._raw_result is not None:
+            self._refresh_modified_palette()
+
     def _refresh_modified_palette(self) -> None:
         if self._raw_result is None:
             return
+        stale = self.preview_is_stale()
         modified = apply_modifiers(self._raw_result.raw_colors, self.current_modifier_config())
         slot_roles = self._raw_result.roles
         locked = set(self._locked_raw_colors.keys())
         if is_terminal_roles(slot_roles):
             self._current_modified_colors = modified
             self._current_assignment = None  # terminal slots are not UI roles
-            self.terminal_preview.set_palette(modified, slot_roles)  # type: ignore[arg-type]
+            if stale:
+                self.terminal_preview.clear(self.STALE_PREVIEW_MESSAGE)
+            else:
+                self.terminal_preview.set_palette(modified, slot_roles)  # type: ignore[arg-type]
             self.scene_stack.setCurrentWidget(self.terminal_preview)
             self._scene_box.setTitle("Terminal Preview")
             self.results_panel.set_palette(modified, None, locked_indices=locked, fixed_roles=slot_roles)
@@ -909,7 +951,10 @@ class MainWindow(QMainWindow):
 
         self._current_modified_colors = modified
         self._current_assignment = assignment
-        self.example_scene.set_palette(modified, assignment)
+        if stale:
+            self.example_scene.clear(self.STALE_PREVIEW_MESSAGE)
+        else:
+            self.example_scene.set_palette(modified, assignment)
         self.results_panel.set_palette(
             modified,
             assignment,
@@ -934,7 +979,8 @@ class MainWindow(QMainWindow):
             return
         self._custom_role_by_index = list(updated.role_by_index)
         self._current_assignment = updated
-        self.example_scene.set_palette(self._current_modified_colors, updated)
+        if not self.preview_is_stale():
+            self.example_scene.set_palette(self._current_modified_colors, updated)
         self.results_panel.set_palette(
             self._current_modified_colors,
             updated,
@@ -1164,7 +1210,9 @@ class MainWindow(QMainWindow):
                 raw_colors=list(recipe.palette),
                 prominences=[0.0] * len(recipe.palette),
                 config=recipe.extraction_config,
+                roles=TERMINAL_ROLES if recipe.driver is ExtractionDriver.TERMINAL else None,
             )
+            self._extracted_inputs = None
             self._extraction_locks = {}
             self._extracted_with_mask = False
             self._extracted_exclusions = []
