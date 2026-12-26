@@ -9,6 +9,7 @@ from typing import Sequence
 
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.ghostty import format_ghostty
+from imagethemeextractor.core.kitty import format_kitty
 from imagethemeextractor.core.models import RGB
 from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
@@ -21,6 +22,7 @@ class ExportFormat(str, Enum):
     PYTHON_RGB = "Python (RGB)"
     CSS_VARS = "CSS Variables"
     GHOSTTY = "Ghostty Theme"
+    KITTY = "Kitty Theme"
 
 
 def export_extension(fmt: ExportFormat) -> str:
@@ -33,6 +35,8 @@ def export_extension(fmt: ExportFormat) -> str:
         return ".css"
     if fmt is ExportFormat.GHOSTTY:
         return ""  # Ghostty finds themes by bare file name in ~/.config/ghostty/themes/
+    if fmt is ExportFormat.KITTY:
+        return ".conf"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -46,6 +50,8 @@ def export_file_filter(fmt: ExportFormat) -> str:
         return "CSS Files (*.css);;All Files (*)"
     if fmt is ExportFormat.GHOSTTY:
         return "Ghostty Themes (*);;All Files (*)"
+    if fmt is ExportFormat.KITTY:
+        return "Kitty Themes (*.conf);;All Files (*)"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -121,6 +127,8 @@ def export_palette(
     """Format an extracted color palette keyed by theme name and semantic role names."""
     if fmt is ExportFormat.GHOSTTY:
         return format_ghostty(colors, roles, theme_name)
+    if fmt is ExportFormat.KITTY:
+        return format_kitty(colors, roles, theme_name)
 
     entries = _build_export_entries(colors, roles)
     resolved_name = (theme_name or "").strip() or "theme"

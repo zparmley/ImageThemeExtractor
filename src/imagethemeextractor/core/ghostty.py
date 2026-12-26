@@ -36,6 +36,8 @@ MIN_CHROMA_FOR_MATCH = 0.04  # greys never stand in for a hue
 TEXT_CONTRAST = 4.5  # WCAG AA for ANSI colors used as text
 CURSOR_CONTRAST = 3.0
 SELECTION_TEXT_CONTRAST = 4.5
+SELECTION_MIN_CONTRAST = 1.25  # selection must visibly differ from the background
+BRIGHT_BLACK_CONTRAST = 3.0  # ANSI 8 carries comments and shell autosuggestions
 BRIGHT_LIGHTNESS_SHIFT = 0.08
 BRIGHT_CHROMA_SCALE = 1.1
 
@@ -50,6 +52,23 @@ def _mix(a: RGB, b: RGB, t: float) -> RGB:
     lab = (1.0 - t) * srgb_to_oklab(np.array(a, dtype=np.uint8)) + t * srgb_to_oklab(np.array(b, dtype=np.uint8))
     out = oklab_to_srgb(lab).astype(int).tolist()
     return (int(out[0]), int(out[1]), int(out[2]))
+
+
+def _blend_until(start: RGB, toward: RGB, against: RGB, min_ratio: float, t0: float = 0.0) -> RGB:
+    """Blend `start` toward `toward` (from `t0`, in small steps) until it reaches `min_ratio` against `against`."""
+    t = t0
+    out = _mix(start, toward, t) if t > 0 else start
+    while wcag_contrast_ratio(out, against) < min_ratio and t < 1.0:
+        t = min(1.0, t + 0.02)
+        out = _mix(start, toward, t)
+    return out
+
+
+def bright_black(bg: RGB, dark_end: RGB, light_end: RGB) -> RGB:
+    """ANSI 8: the dark end lifted a quarter of the way, and further until readable as dim text."""
+    if dark_end == bg:  # dark theme: lift toward the light end until it reads on the background
+        return _blend_until(dark_end, light_end, bg, BRIGHT_BLACK_CONTRAST, t0=0.24)
+    return _mix(dark_end, light_end, 0.24)  # light theme: already a dark tone on a light background
 
 
 def _hue_distance_deg(h1_rad: float, h2_deg: float) -> float:
@@ -108,7 +127,7 @@ def ghostty_colors(colors: Sequence[RGB], roles: Sequence[str] | None = None) ->
 
     palette: list[RGB | None] = [None] * 16
     palette[0] = _mix(dark_end, light_end, 0.12)
-    palette[8] = _mix(dark_end, light_end, 0.24)
+    palette[8] = bright_black(bg, dark_end, light_end)
     palette[7] = _mix(light_end, dark_end, 0.14)
     palette[15] = _mix(light_end, dark_end, 0.04)
 
@@ -136,7 +155,11 @@ def ghostty_colors(colors: Sequence[RGB], roles: Sequence[str] | None = None) ->
     cursor_text = bg if wcag_contrast_ratio(cursor, bg) >= wcag_contrast_ratio(cursor, fg) else fg
 
     surface = by_role.get("Surface")
-    if surface is not None and surface != bg and wcag_contrast_ratio(fg, surface) >= SELECTION_TEXT_CONTRAST:
+    if (
+        surface is not None
+        and wcag_contrast_ratio(surface, bg) >= SELECTION_MIN_CONTRAST
+        and wcag_contrast_ratio(fg, surface) >= SELECTION_TEXT_CONTRAST
+    ):
         selection = surface
     else:
         selection = _mix(bg, fg, 0.22)

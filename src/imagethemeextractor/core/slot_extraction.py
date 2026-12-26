@@ -46,6 +46,7 @@ from imagethemeextractor.core.ghostty import (
     TEXT_CONTRAST,
     _legible,
     _mix,
+    bright_black,
 )
 from imagethemeextractor.core.models import RGB, DistributionWeights, ThemeBias
 
@@ -301,7 +302,7 @@ def extract_terminal_slots(
     dark_end, light_end = (fg_rgb, bg_rgb) if light else (bg_rgb, fg_rgb)
     palette: list[SlotColor | None] = [None] * 16
     palette[0] = SlotColor(_mix(dark_end, light_end, 0.12), "derived", "fg/bg blend")
-    palette[8] = SlotColor(_mix(dark_end, light_end, 0.24), "derived", "fg/bg blend")
+    palette[8] = SlotColor(bright_black(bg_rgb, dark_end, light_end), "derived", "fg/bg blend, readable as dim text")
     palette[7] = SlotColor(_mix(light_end, dark_end, 0.14), "derived", "fg/bg blend")
     palette[15] = SlotColor(_mix(light_end, dark_end, 0.04), "derived", "fg/bg blend")
 

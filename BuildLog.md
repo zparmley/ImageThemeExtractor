@@ -649,3 +649,33 @@ Added a second extraction driver. `Balance` is the existing extraction. `Slots` 
 - `src/imagethemeextractor/ui/main_window.py` — Driver control, slot roles, locks, bias and status handling.
 - `tests/test_slot_extraction.py`, `tests/test_driver.py` — Slot behavior and driver wiring.
 - `README.md` — Driver feature, CLI default, and recipe field.
+
+## 2026-12-26.1 Add Kitty Theme export format
+
+Author: claude-code/claude-opus-5-5
+Areas: core, cli, tests, docs
+
+### Summary
+
+Added a sixth export format, `Kitty Theme` (`--format kitty`, or a `.conf` destination). The format writes the `.conf` theme format that `kitten themes` reads. The developer uses Kitty as their main terminal.
+
+### Outcomes
+
+- `core/kitty.py` reuses the Ghostty terminal mapping (`ghostty_colors`) for the 16 ANSI colors, foreground, background, cursor, and selection. The module derives Kitty's URL, border, and tab bar colors from that mapping. `kitty_colors_from_terminal` takes any mapping with that shape, so `TerminalSlots.as_ghostty_colors()` output can feed the module later.
+- Checked rendered mock Kitty windows (tabs, `ls` colors, a warning, a URL, a selection, the cursor, a split border) for Light and Dark exports of an example photo.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes.
+
+### Decisions
+
+- **D-041**: Kitty's extra colors are derived from the shared terminal mapping, not chosen separately. `url_color` is ANSI blue. The active border and active tab use the cursor color. The inactive border is ANSI 8. The bell border is ANSI 3.
+- **D-042**: Terminal `selection-background` must reach 1.25:1 against the background before the Surface role is used. Slot-driven Surface is a deliberately small step from Background, which made selections invisible. This rule also changes Ghostty output.
+- **D-043**: On dark backgrounds, ANSI 8 is lifted until it reaches 3:1 against the background, because shells use ANSI 8 for comments and autosuggestions. The color was about 1.4:1 before. This rule also changes Ghostty output and `extract_terminal_slots`.
+
+### Changelog
+
+- `src/imagethemeextractor/core/kitty.py` — New Kitty mapping and formatter.
+- `src/imagethemeextractor/core/ghostty.py` — `_blend_until`, `bright_black`, and the selection visibility rule.
+- `src/imagethemeextractor/core/exporters.py`, `core/recipes.py`, `cli.py` — `ExportFormat.KITTY`, the `kitty` format key, and `.conf` inference.
+- `src/imagethemeextractor/core/slot_extraction.py` — ANSI 8 uses `bright_black`.
+- `tests/test_kitty.py` — Layout, metadata, shared mapping, UI color legibility across drivers and biases, file naming, and CLI inference.
+- `README.md`, `INTEGRATE.md` — Documented the Kitty format and the Ghostty rule changes.
