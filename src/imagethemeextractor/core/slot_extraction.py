@@ -363,3 +363,202 @@ def extract_terminal_slots(
         selection_background=SlotColor(selection, "derived", "bg tinted toward cursor"),
         selection_foreground=SlotColor(fg_rgb, "derived"),
     )
+
+
+# ---------------------------------------------------------------------------
+# UI-roles slot set (JSON / CSS / Python exports)
+# ---------------------------------------------------------------------------
+#
+# Each semantic role is a target with a constraint, mirroring `theme_roles.assign_theme_roles`.
+# A role takes the image cluster that needs the least change to meet its constraint, then
+# nudges it the rest of the way in OKLCH (lightness to the constraint, chroma capped for
+# neutral roles). Hue, and so the photo's tint, stays the cluster's own. The triangle ranks
+# the clusters that fit; distinctness is enforced while choosing.
+
+CHROMATIC_ROLES = {"Accent", "Accent 2", "Highlight", "Accent 3", "Accent 4"}
+MIN_ACCENT_DISTANCE = 0.08  # OKLab distance between accent-like roles
+MIN_ROLE_DISTANCE = 0.02  # any two roles; keeps every exported color distinct
+ACCENT_HUE_SPREAD = 50.0  # accents within this many degrees of each other are penalised
+
+
+@dataclass(frozen=True)
+class _RoleSpec:
+    kind: Literal["lightness", "step", "contrast", "free"]
+    ref: str | None = None  # role the contrast/step is measured against
+    lo: float = 0.0
+    hi: float = 0.0
+    chroma_cap: float | None = None
+
+
+def _role_specs(light: bool) -> dict[str, _RoleSpec]:
+    return {
+        "Background": _RoleSpec("lightness", lo=0.90 if light else 0.12, hi=0.98 if light else 0.24, chroma_cap=0.04),
+        "Text": _RoleSpec("contrast", "Background", 10.0, 21.0, chroma_cap=0.05),
+        "Accent": _RoleSpec("contrast", "Background", 3.0, 6.0),
+        "Surface": _RoleSpec("step", "Background", 0.025, 0.07, chroma_cap=0.05),
+        "Accent 2": _RoleSpec("contrast", "Background", 3.0, 6.0),
+        "Muted": _RoleSpec("contrast", "Background", 3.5, 4.6, chroma_cap=0.08),
+        "Border": _RoleSpec("contrast", "Surface", 2.0, 3.0, chroma_cap=0.06),
+        "Highlight": _RoleSpec("free"),
+        "Accent 3": _RoleSpec("contrast", "Background", 3.0, 6.0),
+        "Surface 2": _RoleSpec("step", "Background", 0.07, 0.11, chroma_cap=0.05),
+        "Divider": _RoleSpec("contrast", "Surface", 1.3, 1.6, chroma_cap=0.05),
+        # Shadow is darker than Background in both modes (the old assignment used the lightest
+        # leftover under Dark bias); in a dark theme that makes it near-black.
+        "Shadow": _RoleSpec("lightness", lo=0.18 if light else 0.03, hi=0.32 if light else 0.09, chroma_cap=0.04),
+        "Accent 4": _RoleSpec("contrast", "Background", 3.0, 6.0),
+        "Surface 3": _RoleSpec("step", "Background", 0.11, 0.15, chroma_cap=0.05),
+        "Muted 2": _RoleSpec("contrast", "Background", 2.2, 3.0, chroma_cap=0.08),
+        "Border 2": _RoleSpec("contrast", "Surface", 3.0, 4.0, chroma_cap=0.06),
+    }
+
+
+def _l_at_contrast(C: float, H: float, ref: RGB, ratio: float, direction: float) -> float:
+    """Lightness, moving from `ref` in `direction`, where contrast with `ref` reaches `ratio`."""
+    ref_l = float(oklab_to_oklch(srgb_to_oklab(np.array(ref, dtype=np.uint8)))[0])
+    end = 1.0 if direction > 0 else 0.0
+    if wcag_contrast_ratio(oklch_to_srgb_gamut_mapped(end, C, H), ref) < ratio:
+        return end
+    lo, hi = ref_l, end
+    for _ in range(22):
+        mid = 0.5 * (lo + hi)
+        if wcag_contrast_ratio(oklch_to_srgb_gamut_mapped(mid, C, H), ref) < ratio:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def _fit_role(spec: _RoleSpec, lch: np.ndarray, chosen: dict[str, RGB], away: float) -> tuple[float, float, float]:
+    """Nudge one candidate the least amount that satisfies the role's constraint."""
+    L, C, H = (float(v) for v in lch)
+    if spec.chroma_cap is not None:
+        C = min(C, spec.chroma_cap)
+    if spec.kind == "lightness":
+        L = min(spec.hi, max(spec.lo, L))
+    elif spec.kind == "step":
+        ref_l = float(oklab_to_oklch(srgb_to_oklab(np.array(chosen[spec.ref], dtype=np.uint8)))[0])
+        step = min(spec.hi, max(spec.lo, (L - ref_l) * away))
+        L = ref_l + step * away
+    elif spec.kind == "contrast":
+        ref = chosen.get(spec.ref) or chosen["Background"]
+        l_lo = _l_at_contrast(C, H, ref, spec.lo, away)
+        l_hi = _l_at_contrast(C, H, ref, spec.hi, away)
+        a, b = sorted((l_lo, l_hi))
+        L = min(b, max(a, L))
+    return min(1.0, max(0.0, L)), C, H
+
+
+@dataclass(frozen=True)
+class UiSlots:
+    colors: list[RGB]
+    roles: list[str]
+    sources: list[SlotColor]
+
+    def assignment(self):
+        from imagethemeextractor.core.theme_roles import build_theme_assignment
+
+        return build_theme_assignment(self.colors, self.roles)
+
+
+def extract_ui_slots(
+    source: Path | str | Image.Image,
+    num_colors: int,
+    bias: ThemeBias = ThemeBias.OFF,
+    *,
+    weights: DistributionWeights | None = None,
+    keep_mask: Image.Image | None = None,
+    seed: int = 42,
+) -> UiSlots:
+    """Fill the active semantic roles for `num_colors` (2..16) directly from the image."""
+    from imagethemeextractor.core.theme_roles import active_roles_for_count
+
+    roles = list(active_roles_for_count(num_colors))
+    pixels = load_image_pixels(source, keep_mask=keep_mask)
+    lab = srgb_to_oklab(pixels)
+    centres, cluster_w = _kmeans_oklab(lab, k_clusters=64, seed=seed)
+    # Drop speckle clusters, but keep small vivid ones: a small bright subject (an insect, a
+    # sign) is exactly where an accent should come from, and clustering splits it thinly.
+    keep = (cluster_w >= 0.0015) | ((oklab_to_oklch(centres)[:, 1] >= 0.08) & (cluster_w >= 0.0005))
+    if keep.sum() >= 4:
+        centres, cluster_w = centres[keep], cluster_w[keep]
+    cands = oklab_to_oklch(centres)
+    cand_lab = centres
+
+    if bias is ThemeBias.OFF:
+        light = float(np.median(oklab_to_oklch(lab)[:, 0])) >= 0.6
+    else:
+        light = bias is ThemeBias.LIGHT
+    away = -1.0 if light else 1.0  # direction from Background toward Text
+    specs = _role_specs(light)
+    w = (weights or DistributionWeights.BALANCED).normalized()
+
+    freq = cluster_w / float(cluster_w.max())
+    chroma_n = cands[:, 1] / max(float(cands[:, 1].max()), 1e-9)
+    vivid = cands[:, 1] >= MIN_PIXEL_CHROMA
+    centre_l = float(np.average(cands[:, 0], weights=cluster_w))
+    centre_c = float(np.average(cands[:, 1], weights=cluster_w))
+
+    chosen: dict[str, RGB] = {}
+    chosen_lab: list[np.ndarray] = []
+    accent_labs: list[np.ndarray] = []
+    accent_hues: list[float] = []
+    used: set[int] = set()
+    sources: dict[str, SlotColor] = {}
+    for role in roles:
+        spec = specs[role]
+        chromatic = role in CHROMATIC_ROLES
+        if role == "Shadow":
+            shadow_away = -1.0  # always darker than the background
+            fitted = [_fit_role(spec, c, chosen, shadow_away) for c in cands]
+        else:
+            fitted = [_fit_role(spec, c, chosen, away) for c in cands]
+        fitted_rgb = [oklch_to_srgb_gamut_mapped(*f) for f in fitted]
+        fitted_lab = np.array([srgb_to_oklab(np.array(rgb, dtype=np.uint8)) for rgb in fitted_rgb])
+        change = np.linalg.norm(fitted_lab - cand_lab, axis=1)
+        # Least manipulation wins. Accent-like roles tolerate more change: moving a vivid color's
+        # lightness to reach 3:1 keeps its character, while settling for a dull one loses it.
+        fit = np.exp(-((change / (0.25 if chromatic else 0.12)) ** 2))
+        if chosen_lab:
+            nearest = np.min(np.linalg.norm(fitted_lab[:, None, :] - np.array(chosen_lab)[None, :, :], axis=2), axis=1)
+        else:
+            nearest = np.full(len(cands), 1.0)
+        distinct_n = nearest / max(float(nearest.max()), 1e-9)
+        cohesion = np.exp(-(((cands[:, 0] - centre_l) / 0.15) ** 2) - (((cands[:, 1] - centre_c) / 0.06) ** 2))
+        triangle = w.dominant * freq + w.disparate * (0.55 * distinct_n + 0.45 * chroma_n) + w.gradient * (0.7 * cohesion + 0.3 * freq)
+
+        if chromatic:
+            fit = fit * np.where(vivid, 1.0, 0.25)
+            if role == "Highlight":
+                fit = fit * (0.4 + cands[:, 1] * 3.0 + 0.4 * cands[:, 0])  # vivid and luminous
+            else:
+                fit = fit * (0.15 + 1.5 * chroma_n)
+            if accent_hues:
+                spread = np.array([min(float(_hue_dist(h, ah)) for ah in accent_hues) for h in cands[:, 2]])
+                fit = fit * (0.3 + 0.7 * np.clip(spread / ACCENT_HUE_SPREAD, 0.0, 1.0))
+        else:
+            fit = fit * np.exp(-cands[:, 1] / 0.08)  # neutral roles prefer calm clusters
+
+        score = fit + 0.5 * triangle
+        score = np.where(nearest < MIN_ROLE_DISTANCE, score - 5.0, score)
+        if chromatic and accent_labs:
+            acc_near = np.min(np.linalg.norm(fitted_lab[:, None, :] - np.array(accent_labs)[None, :, :], axis=2), axis=1)
+            score = np.where(acc_near < MIN_ACCENT_DISTANCE, score - 2.0, score)
+        score = np.array([s - 0.5 if i in used else s for i, s in enumerate(score)])
+
+        i = int(np.argmax(score))
+        rgb = fitted_rgb[i]
+        while rgb in chosen.values():  # exported colors must all differ
+            L, C, H = fitted[i]
+            fitted[i] = (min(1.0, max(0.0, L + 0.01 * away)), C, H)
+            rgb = oklch_to_srgb_gamut_mapped(*fitted[i])
+        chosen[role] = rgb
+        chosen_lab.append(srgb_to_oklab(np.array(rgb, dtype=np.uint8)))
+        used.add(i)
+        if chromatic:
+            accent_labs.append(chosen_lab[-1])
+            accent_hues.append(math.degrees(float(cands[i, 2])) % 360.0)
+        kind = "found" if change[i] < 0.03 else "nudged"
+        sources[role] = SlotColor(rgb, kind, f"moved {change[i]:.3f} from a {100 * cluster_w[i]:.1f}% cluster")
+
+    return UiSlots(colors=[chosen[r] for r in roles], roles=roles, sources=[sources[r] for r in roles])
