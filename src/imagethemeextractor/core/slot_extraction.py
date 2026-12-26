@@ -1,0 +1,365 @@
+"""PROTOTYPE: slot-driven extraction for a terminal (Ghostty) theme.
+
+Instead of extracting N balanced colors and mapping them onto slots afterwards, ask the
+image directly for the best color for each named slot.
+
+- Background / foreground: the most prominent calm light (or dark) region of the image,
+  pushed to terminal-safe lightness while keeping its hue.
+- ANSI hue slots (red, green, yellow, blue, magenta, cyan): the image's own pixels within
+  the slot's hue band, summarised to one representative color ("found").
+  If the image has none, one is "invented" by one of two strategies:
+    * "nudge": take the populated image hue nearest the target and rotate only its hue
+      until it is just inside the slot's band. Lightness and chroma stay the image's own.
+    * "stats": make a color at the target hue with the image's median lightness and chroma.
+- The triangle picks among each slot's candidates: Dominant takes the most common,
+  Disparate the most vivid and separate, Gradient the one closest to the set's tonal centre.
+- Every ANSI color is made legible against the background (4.5:1), as in the regular
+  Ghostty export, then close pairs are pushed apart (OKLab distance >= 0.08).
+
+Works in OKLCH (perceptually even hue rotation; L and C stay put while H moves).
+No UI, recipe or CLI wiring yet.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+from PIL import Image
+
+from imagethemeextractor.core.color_space import (
+    oklab_to_oklch,
+    oklch_to_srgb_gamut_mapped,
+    srgb_to_oklab,
+    wcag_contrast_ratio,
+)
+from imagethemeextractor.core.extractor import _kmeans_oklab, load_image_pixels
+from imagethemeextractor.core.ghostty import (
+    ANSI_HUES,
+    BRIGHT_CHROMA_SCALE,
+    BRIGHT_LIGHTNESS_SHIFT,
+    CURSOR_CONTRAST,
+    SELECTION_TEXT_CONTRAST,
+    TEXT_CONTRAST,
+    _legible,
+    _mix,
+)
+from imagethemeextractor.core.models import RGB, DistributionWeights, ThemeBias
+
+InventStrategy = Literal["nudge", "stats"]
+
+BAND_DEGREES = 22.0  # pixels within this of a slot hue count as that slot's color
+LAND_DEGREES = 5.0  # a nudged hue lands this far from the target, on the image's side
+MIN_PIXEL_CHROMA = 0.035  # below this a pixel is grey and has no usable hue
+MIN_BAND_SHARE = 0.003  # a hue needs 0.3% of sampled pixels to count as present
+MIN_SLOT_CHROMA = 0.05  # floor so a nudged near-grey still reads as its hue
+MIN_SLOT_DISTANCE = 0.08  # OKLab distance below which two ANSI colors read as the same
+MAX_PAST_LEGIBLE = 0.10  # an ANSI color may sit at most this much L past the 4.5:1 point; deeper loses its hue
+BG_LIGHT_L, BG_DARK_L = 0.95, 0.22
+FG_LIGHT_L, FG_DARK_L = 0.28, 0.90
+BG_MAX_CHROMA, FG_MAX_CHROMA = 0.03, 0.04
+
+
+@dataclass(frozen=True)
+class SlotColor:
+    rgb: RGB
+    source: Literal["found", "nudged", "invented", "derived"]
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class TerminalSlots:
+    palette: list[SlotColor]  # 16 ANSI colors
+    background: SlotColor
+    foreground: SlotColor
+    cursor: SlotColor
+    cursor_text: SlotColor
+    selection_background: SlotColor
+    selection_foreground: SlotColor
+
+    def as_ghostty_colors(self) -> dict[str, object]:
+        """Same shape as `ghostty.ghostty_colors`, so `format_ghostty`-style output works."""
+        return {
+            "palette": [s.rgb for s in self.palette],
+            "background": self.background.rgb,
+            "foreground": self.foreground.rgb,
+            "cursor-color": self.cursor.rgb,
+            "cursor-text": self.cursor_text.rgb,
+            "selection-background": self.selection_background.rgb,
+            "selection-foreground": self.selection_foreground.rgb,
+        }
+
+
+def _hue_dist(h_rad: np.ndarray | float, target_deg: float) -> np.ndarray | float:
+    d = np.abs((np.degrees(h_rad) - target_deg + 180.0) % 360.0 - 180.0)
+    return d
+
+
+def _anchor(lch_c: np.ndarray, weights: np.ndarray, light: bool) -> tuple[float, float, float]:
+    """Most prominent calm cluster at the light (or dark) end of the image."""
+    L = lch_c[:, 0]
+    end = L >= np.quantile(L, 0.6) if light else L <= np.quantile(L, 0.4)
+    calm = 1.0 / (1.0 + 12.0 * lch_c[:, 1])
+    extremity = L if light else 1.0 - L
+    score = np.where(end, weights * calm * (0.5 + extremity), -1.0)
+    i = int(np.argmax(score))
+    return float(L[i]), float(lch_c[i, 1]), float(lch_c[i, 2])
+
+
+@dataclass
+class _Pool:
+    """Where one ANSI slot's color comes from, before the triangle picks among candidates."""
+
+    slot: int
+    kind: Literal["found", "nudged", "invented"]
+    note: str
+    share: float  # fraction of sampled pixels backing this slot
+    cands: np.ndarray  # (k, 3) OKLCH candidates, already rotated/floored for nudged slots
+    weights: np.ndarray  # (k,) candidate share within the pool
+
+
+def _sub_clusters(lab: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    k = int(min(5, max(1, len(lab) // 40)))
+    centres, w = _kmeans_oklab(lab, k_clusters=k, seed=seed)
+    return oklab_to_oklch(centres), w
+
+
+def _slot_pool(
+    slot: int,
+    target: float,
+    lab: np.ndarray,
+    lch: np.ndarray,
+    chromatic: np.ndarray,
+    invent: InventStrategy,
+    taken: list[float],
+    seed: int,
+) -> _Pool:
+    n = len(lch)
+    band = chromatic & (_hue_dist(lch[:, 2], target) <= BAND_DEGREES)
+    if band.sum() >= MIN_BAND_SHARE * n:
+        cands, w = _sub_clusters(lab[band], seed)
+        return _Pool(slot, "found", f"{100 * band.sum() / n:.1f}% of pixels", band.sum() / n, cands, w)
+
+    if not chromatic.any():
+        cand = np.array([[float(np.median(lch[:, 0])), MIN_SLOT_CHROMA, math.radians(target)]])
+        return _Pool(slot, "invented", "no hues in image", 0.0, cand, np.ones(1))
+
+    if invent == "stats":
+        L = float(np.median(lch[chromatic, 0]))
+        C = float(np.clip(np.median(lch[chromatic, 1]), MIN_SLOT_CHROMA, 0.16))
+        return _Pool(slot, "invented", "image median L/C", 0.0, np.array([[L, C, math.radians(target)]]), np.ones(1))
+
+    # nudge: nearest populated hue (10° bins), preferring hues no other slot already used
+    hues = np.degrees(lch[chromatic, 2]) % 360.0
+    counts, edges = np.histogram(hues, bins=36, range=(0.0, 360.0))
+    centres = (edges[:-1] + edges[1:]) / 2.0
+    populated = counts >= MIN_BAND_SHARE * n
+    if not populated.any():
+        populated = counts == counts.max()
+    d = np.array([float(_hue_dist(math.radians(c), target)) for c in centres])
+    reuse_penalty = np.array([20.0 if any(float(_hue_dist(math.radians(c), t)) < 15 for t in taken) else 0.0 for c in centres])
+    centre = float(centres[int(np.argmin(np.where(populated, d + reuse_penalty, np.inf)))])
+    donor = chromatic & (_hue_dist(lch[:, 2], centre) <= 11.0)
+    cands, w = _sub_clusters(lab[donor], seed)
+    # Keep nudged colors at least as vivid as the image's typical hue, so slots stay distinct,
+    # then rotate each candidate to land just inside the slot's band on the donor's side.
+    floor = max(MIN_SLOT_CHROMA, float(np.percentile(lch[chromatic, 1], 60)))
+    cands = cands.copy()
+    cands[:, 1] = np.maximum(cands[:, 1], floor)
+    signed = (target - centre + 180.0) % 360.0 - 180.0
+    cands[:, 2] = math.radians(target - math.copysign(LAND_DEGREES, signed))
+    return _Pool(slot, "nudged", f"rotated {abs(signed) - LAND_DEGREES:.0f}° from {centre:.0f}°", donor.sum() / n, cands, w)
+
+
+def _lab_of(lch_row: np.ndarray) -> np.ndarray:
+    L, C, H = (float(v) for v in lch_row)
+    return np.array([L, C * math.cos(H), C * math.sin(H)])
+
+
+def _choose(
+    pools: list[_Pool], weights: DistributionWeights, anchors_lab: list[np.ndarray]
+) -> dict[int, np.ndarray]:
+    """Pick one candidate per slot with the triangle.
+
+    Dominant: the most common sub-cluster. Disparate: vivid and far from colors already
+    chosen (and from background/foreground). Gradient: closest to the slots' shared tonal
+    centre, so the set reads as one even family.
+    """
+    w = weights.normalized()
+    pooled = [p for p in pools if p.kind != "invented"]
+    if pooled:
+        reps = np.array([p.cands[int(np.argmax(p.weights))] for p in pooled])
+        centre_l, centre_c = float(np.median(reps[:, 0])), float(np.median(reps[:, 1]))
+    else:
+        centre_l, centre_c = 0.6, 0.08
+    chosen: dict[int, np.ndarray] = {}
+    chosen_lab = list(anchors_lab)
+    for pool in sorted(pools, key=lambda p: -p.share):  # best-backed slots choose first
+        c = pool.cands
+        freq = pool.weights / max(float(pool.weights.max()), 1e-9)
+        chroma = c[:, 1] / max(float(c[:, 1].max()), 1e-9)
+        labs = np.array([_lab_of(row) for row in c])
+        dist = np.array([min(float(np.linalg.norm(l - a)) for a in chosen_lab) for l in labs])
+        distinct = dist / max(float(dist.max()), 1e-9)
+        cohesion = np.exp(-(((c[:, 0] - centre_l) / 0.12) ** 2) - (((c[:, 1] - centre_c) / 0.05) ** 2))
+        score = (
+            w.dominant * freq
+            + w.disparate * (0.55 * distinct + 0.45 * chroma)
+            + w.gradient * (0.70 * cohesion + 0.30 * freq)
+        )
+        score = np.where(pool.weights >= 0.08, score, score - 1.0)  # ignore specks within the pool
+        best = c[int(np.argmax(score))]
+        chosen[pool.slot] = best
+        chosen_lab.append(_lab_of(best))
+    return chosen
+
+
+def _ok_distance(a: RGB, b: RGB) -> float:
+    return float(np.linalg.norm(srgb_to_oklab(np.array(a, dtype=np.uint8)) - srgb_to_oklab(np.array(b, dtype=np.uint8))))
+
+
+def _separate(
+    lch_by_slot: dict[int, list[float]],
+    rgb_by_slot: dict[int, RGB],
+    rank: dict[int, tuple[int, float]],
+    fg: RGB,
+    bg: RGB,
+    away: float,
+    max_chroma: float,
+) -> dict[int, str]:
+    """Push apart ANSI colors (and any that look like the foreground) closer than MIN_SLOT_DISTANCE.
+
+    The weaker slot of a close pair moves (invented < nudged < found, then smaller pixel
+    share): first onto its exact target hue, then more chroma, then lightness away from the
+    other color, always staying legible on the background.
+    """
+    notes: dict[int, str] = {}
+    for _ in range(60):
+        pairs = []
+        slots = sorted(rgb_by_slot)
+        for i, a in enumerate(slots):
+            pairs.append((_ok_distance(rgb_by_slot[a], fg), a, None))
+            for b in slots[i + 1 :]:
+                pairs.append((_ok_distance(rgb_by_slot[a], rgb_by_slot[b]), a, b))
+        d, a, b = min(pairs, key=lambda t: t[0])
+        if d >= MIN_SLOT_DISTANCE:
+            break
+        mover = a if b is None or rank[a] < rank[b] else b
+        other_rgb = fg if b is None else rgb_by_slot[a if mover == b else b]
+        L, C, H = lch_by_slot[mover]
+        target = math.radians(ANSI_HUES[mover])
+        gap = (target - H + math.pi) % (2 * math.pi) - math.pi
+        if abs(gap) > math.radians(1.0):
+            H += math.copysign(min(abs(gap), math.radians(5.0)), gap)
+            step = "hue"
+        elif C < max_chroma:
+            C = min(max_chroma, C + 0.015)
+            step = "chroma"
+        else:
+            other_l = float(oklab_to_oklch(srgb_to_oklab(np.array(other_rgb, dtype=np.uint8)))[0])
+            L = min(1.0, max(0.0, L + (0.03 if L >= other_l else -0.03)))
+            step = "lightness"
+        rgb, L = _legible(L, C, H, bg, TEXT_CONTRAST, away)
+        lch_by_slot[mover] = [L, C, H]
+        rgb_by_slot[mover] = rgb
+        notes[mover] = f"separated ({step})"
+    return notes
+
+
+def extract_terminal_slots(
+    source: Path | str | Image.Image,
+    bias: ThemeBias = ThemeBias.DARK,
+    invent: InventStrategy = "nudge",
+    *,
+    weights: DistributionWeights | None = None,
+    keep_mask: Image.Image | None = None,
+    seed: int = 42,
+) -> TerminalSlots:
+    """Fill every Ghostty slot from the image. `bias` OFF follows the image's average lightness."""
+    pixels = load_image_pixels(source, keep_mask=keep_mask)
+    lab = srgb_to_oklab(pixels)
+    lch = oklab_to_oklch(lab)
+    centres, cluster_w = _kmeans_oklab(lab, k_clusters=48, seed=seed)
+    lch_c = oklab_to_oklch(centres)
+
+    if bias is ThemeBias.OFF:
+        light = float(np.median(lch[:, 0])) >= 0.6
+    else:
+        light = bias is ThemeBias.LIGHT
+    away = -1.0 if light else 1.0
+
+    bl, bc, bh = _anchor(lch_c, cluster_w, light)
+    fl, fc, fh = _anchor(lch_c, cluster_w, not light)
+    bg_rgb = oklch_to_srgb_gamut_mapped(BG_LIGHT_L if light else BG_DARK_L, min(bc, BG_MAX_CHROMA), bh)
+    fg_rgb = oklch_to_srgb_gamut_mapped(FG_LIGHT_L if light else FG_DARK_L, min(fc, FG_MAX_CHROMA), fh)
+    background = SlotColor(bg_rgb, "found", f"calm {'light' if light else 'dark'} region L{bl:.2f}")
+    foreground = SlotColor(fg_rgb, "found", f"calm {'dark' if light else 'light'} region L{fl:.2f}")
+
+    dark_end, light_end = (fg_rgb, bg_rgb) if light else (bg_rgb, fg_rgb)
+    palette: list[SlotColor | None] = [None] * 16
+    palette[0] = SlotColor(_mix(dark_end, light_end, 0.12), "derived", "fg/bg blend")
+    palette[8] = SlotColor(_mix(dark_end, light_end, 0.24), "derived", "fg/bg blend")
+    palette[7] = SlotColor(_mix(light_end, dark_end, 0.14), "derived", "fg/bg blend")
+    palette[15] = SlotColor(_mix(light_end, dark_end, 0.04), "derived", "fg/bg blend")
+
+    chromatic = lch[:, 1] >= MIN_PIXEL_CHROMA
+    pools: list[_Pool] = []
+    taken: list[float] = []
+    for slot, target in ANSI_HUES.items():
+        pool = _slot_pool(slot, target, lab, lch, chromatic, invent, taken, seed)
+        pools.append(pool)
+        taken.append(math.degrees(float(pool.cands[int(np.argmax(pool.weights)), 2])) % 360.0)
+
+    # Distance from the background is not a virtue here (legibility is enforced separately),
+    # so only the foreground counts as an existing color to stay away from.
+    anchors = [srgb_to_oklab(np.array(fg_rgb, dtype=np.uint8))]
+    chosen = _choose(pools, weights or DistributionWeights.BALANCED, anchors)
+
+    lch_by_slot: dict[int, list[float]] = {}
+    rgb_by_slot: dict[int, RGB] = {}
+    bg_l = float(oklab_to_oklch(srgb_to_oklab(np.array(bg_rgb, dtype=np.uint8)))[0])
+    for slot, (L, C, H) in chosen.items():
+        _, threshold = _legible(bg_l, float(C), float(H), bg_rgb, TEXT_CONTRAST, away)
+        if (float(L) - threshold) * away > MAX_PAST_LEGIBLE:
+            L = threshold + MAX_PAST_LEGIBLE * away  # e.g. a shadow-dark red lifted back to a readable red
+        rgb, L = _legible(float(L), float(C), float(H), bg_rgb, TEXT_CONTRAST, away)
+        lch_by_slot[slot], rgb_by_slot[slot] = [L, float(C), float(H)], rgb
+    kind_rank = {"invented": 0, "nudged": 1, "found": 2}
+    rank = {p.slot: (kind_rank[p.kind], p.share) for p in pools}
+    max_chroma = max(0.12, float(np.percentile(lch[chromatic, 1], 90)) + 0.04) if chromatic.any() else 0.10
+    separated = _separate(lch_by_slot, rgb_by_slot, rank, fg_rgb, bg_rgb, away, max_chroma)
+
+    for pool in pools:
+        slot = pool.slot
+        L, C, H = lch_by_slot[slot]
+        note = pool.note + (f"; {separated[slot]}" if slot in separated else "")
+        palette[slot] = SlotColor(rgb_by_slot[slot], pool.kind, note)
+        bright_l = min(1.0, max(0.0, L + BRIGHT_LIGHTNESS_SHIFT * away))
+        palette[slot + 8] = SlotColor(oklch_to_srgb_gamut_mapped(bright_l, C * BRIGHT_CHROMA_SCALE, H), pool.kind, "bright")
+
+    # Cursor: the image's most salient chromatic cluster (vivid and not tiny).
+    salience = lch_c[:, 1] * np.sqrt(cluster_w)
+    ci = int(np.argmax(salience))
+    cursor_rgb, _ = _legible(float(lch_c[ci, 0]), float(lch_c[ci, 1]), float(lch_c[ci, 2]), bg_rgb, CURSOR_CONTRAST, away)
+    cursor = SlotColor(cursor_rgb, "found", "most salient color")
+    cursor_text = SlotColor(bg_rgb if wcag_contrast_ratio(cursor_rgb, bg_rgb) >= wcag_contrast_ratio(cursor_rgb, fg_rgb) else fg_rgb, "derived")
+
+    # Selection: background tinted toward the cursor color, backing off until text stays readable.
+    t = 0.30
+    selection = _mix(bg_rgb, cursor_rgb, t)
+    while wcag_contrast_ratio(fg_rgb, selection) < SELECTION_TEXT_CONTRAST and t > 0.05:
+        t -= 0.05
+        selection = _mix(bg_rgb, cursor_rgb, t)
+
+    return TerminalSlots(
+        palette=palette,  # type: ignore[arg-type]
+        background=background,
+        foreground=foreground,
+        cursor=cursor,
+        cursor_text=cursor_text,
+        selection_background=SlotColor(selection, "derived", "bg tinted toward cursor"),
+        selection_foreground=SlotColor(fg_rgb, "derived"),
+    )
