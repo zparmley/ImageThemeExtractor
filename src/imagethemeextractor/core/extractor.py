@@ -399,8 +399,23 @@ def run_extraction(
 ) -> PaletteResult:
     """Extract with the driver in `config`: balance (`extract_palette`) or slots.
 
-    Slot-driven results carry `roles`, one per color in swatch order; locks pin a role's color.
+    Slot-driven results (slots and terminal) carry `roles`, one per color in swatch order;
+    locks pin that slot's color.
     """
+    if config.driver is ExtractionDriver.TERMINAL:
+        from imagethemeextractor.core.slot_extraction import extract_terminal_slots
+        from imagethemeextractor.core.theme_roles import TERMINAL_ROLES
+
+        term = extract_terminal_slots(
+            source,
+            config.theme_bias,
+            weights=config.weights,
+            keep_mask=keep_mask,
+            seed=config.seed,
+            locked=locked_colors,
+        )
+        colors = [s.rgb for s in term.slot_colors()]
+        return PaletteResult(raw_colors=colors, prominences=[0.0] * len(colors), config=config, roles=TERMINAL_ROLES)
     if config.driver is not ExtractionDriver.SLOTS:
         return extract_palette(source, config, locked_colors, keep_mask=keep_mask)
     from imagethemeextractor.core.slot_extraction import extract_ui_slots

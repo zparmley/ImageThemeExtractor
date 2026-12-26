@@ -679,3 +679,39 @@ Added a sixth export format, `Kitty Theme` (`--format kitty`, or a `.conf` desti
 - `src/imagethemeextractor/core/slot_extraction.py` — ANSI 8 uses `bright_black`.
 - `tests/test_kitty.py` — Layout, metadata, shared mapping, UI color legibility across drivers and biases, file naming, and CLI inference.
 - `README.md`, `INTEGRATE.md` — Documented the Kitty format and the Ghostty rule changes.
+
+## 2026-12-26.2 Add the Terminal extraction driver
+
+Author: claude-code/claude-opus-5-5
+Areas: core, ui, cli, tests, docs
+
+### Summary
+
+Added a third extraction driver, **Terminal** (`--driver terminal`). The driver fills the 22 terminal slots directly from the image with the `extract_terminal_slots` prototype, so Ghostty and Kitty exports no longer go through the UI roles. The app shows a painted Terminal Preview for terminal palettes in place of the Example Scene.
+
+### Outcomes
+
+- `run_extraction` returns 22 colors in `TERMINAL_ROLES` order: Background, Foreground, ANSI 0–15, Cursor, Cursor Text, Selection Background, Selection Foreground.
+- The Ghostty and Kitty formats write terminal slots without remapping. JSON, Python, and CSS write them under slot keys such as `bright_black`.
+- Locks pin terminal slots by index. A locked ANSI color never moves in the distinctness pass, and its bright variant follows it unless the bright variant is locked too.
+- In the app, the Terminal driver disables the color count, shows fixed (disabled) slot labels on the swatches, and disables **Auto Roles**. A change into or out of the Terminal driver drops locks, because a terminal slot and a UI swatch at the same index are unrelated.
+- Recipes, presets, the CLI, and `--palette` accept 22-color terminal palettes.
+- The earlier finding that swatch cards squash at 8 or more colors was a screenshot timing artifact: the cards keep their 44 px height after the layout settles.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes (313 tests). Checked app screenshots in Light and Dark for an example photo.
+
+### Decisions
+
+- **D-044**: Terminal is a separate driver, not a mode of Slots. Terminal slots are fixed positions with a fixed count, and their rules (hue targets, legibility on the background) differ from the UI-role rules.
+- **D-045**: The terminal cursor is the most salient cluster with chroma of at least `MIN_SLOT_CHROMA` (chroma × √share), and falls back to all clusters only when no cluster is vivid. Before this rule, large dull regions won on size, for example a grey deck over an orange moth.
+
+### Changelog
+
+- `src/imagethemeextractor/core/models.py` — `ExtractionDriver.TERMINAL`, `TERMINAL_SLOT_COUNT`, `ExtractionConfig.palette_size`.
+- `src/imagethemeextractor/core/theme_roles.py` — `TERMINAL_ROLES`, `ANSI_NAMES`, `is_terminal_roles`, `expected_roles`.
+- `src/imagethemeextractor/core/slot_extraction.py` — `locked=` for `extract_terminal_slots`, fixed slots in `_separate`, `TerminalSlots.slot_colors`, and the vivid cursor rule.
+- `src/imagethemeextractor/core/ghostty.py` — `terminal_mapping_from_slots`. `ghostty_colors` uses terminal slots as they are.
+- `src/imagethemeextractor/core/extractor.py`, `core/recipes.py`, `core/presets.py`, `cli.py` — Terminal dispatch and size-aware validation.
+- `src/imagethemeextractor/ui/widgets/terminal_preview.py` — New painted terminal preview.
+- `src/imagethemeextractor/ui/widgets/results_panel.py`, `ui/main_window.py` — Fixed slot labels, the Terminal driver button, and the preview stack.
+- `tests/test_terminal_driver.py` — Core, exports, locks, cursor, recipe, preset, CLI, and window.
+- `README.md`, `INTEGRATE.md` — Documented the Terminal driver and terminal palette keys.

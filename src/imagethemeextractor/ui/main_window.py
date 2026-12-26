@@ -13,6 +13,7 @@ from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, QRunnable, QStandardPaths, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QStackedWidget,
     QApplication,
     QDialog,
     QPlainTextEdit,
@@ -72,12 +73,14 @@ from imagethemeextractor.core.recipes import (
 )
 from imagethemeextractor.core.theme_names import apply_bias_suffix
 from imagethemeextractor.core.theme_roles import (
+    is_terminal_roles,
     assign_theme_roles,
     build_theme_assignment,
     swap_theme_role,
 )
 from imagethemeextractor.ui.widgets.color_exclusions import ColorExclusionListWidget
 from imagethemeextractor.ui.widgets.example_scene import ExampleSceneWidget
+from imagethemeextractor.ui.widgets.terminal_preview import TerminalPreviewWidget
 from imagethemeextractor.ui.widgets.image_view import ImageViewWidget
 from imagethemeextractor.ui.widgets.results_panel import ResultsPanelWidget
 from imagethemeextractor.ui.widgets.ternary_picker import TernaryPickerWidget
@@ -175,7 +178,12 @@ class MainWindow(QMainWindow):
         scene_layout = QVBoxLayout(scene_box)
         scene_layout.setContentsMargins(10, 10, 10, 10)
         self.example_scene = ExampleSceneWidget()
-        scene_layout.addWidget(self.example_scene)
+        self.terminal_preview = TerminalPreviewWidget()
+        self.scene_stack = QStackedWidget()
+        self.scene_stack.addWidget(self.example_scene)
+        self.scene_stack.addWidget(self.terminal_preview)
+        scene_layout.addWidget(self.scene_stack)
+        self._scene_box = scene_box
         grid.addWidget(scene_box, 0, 1)
 
         # 3. Bottom-Left: Image View
@@ -237,6 +245,7 @@ class MainWindow(QMainWindow):
         self.results_panel.roleChangeRequested.connect(self._on_role_change_requested)
         self.results_panel.autoRolesRequested.connect(self._on_auto_roles_requested)
         self.results_panel.themeNameChanged.connect(self.example_scene.set_title)
+        self.results_panel.themeNameChanged.connect(self.terminal_preview.set_title)
         results_layout.addWidget(self.results_panel)
         grid.addWidget(results_box, 1, 1)
 
@@ -354,6 +363,13 @@ class MainWindow(QMainWindow):
                 "Slots",
                 "Fill each role (Background, Text, Accent…) directly from the image, nudging "
                 "colors only as far as each role needs. The triangle ranks candidates within a role.",
+            ),
+            (
+                ExtractionDriver.TERMINAL,
+                "Terminal",
+                "Fill the 22 terminal slots (background, foreground, the 16 ANSI colors, cursor, "
+                "selection) directly from the image, for the Ghostty and Kitty exports. "
+                "The color count does not apply.",
             ),
         ):
             btn = QPushButton(title)
@@ -500,8 +516,17 @@ class MainWindow(QMainWindow):
         self.driver_group.blockSignals(True)
         self.driver_buttons[driver].setChecked(True)
         self.driver_group.blockSignals(False)
+        self._sync_count_controls()
+
+    def _sync_count_controls(self) -> None:
+        terminal = self.current_driver() is ExtractionDriver.TERMINAL
+        tip = "The Terminal driver always fills 22 slots" if terminal else ""
+        for widget in (self.color_count_slider, self.color_count_spin):
+            widget.setEnabled(not terminal)
+            widget.setToolTip(tip)
 
     def _on_driver_changed(self, _button: QPushButton) -> None:
+        self._sync_count_controls()
         if self._raw_result is not None and self._raw_result.config.driver is not self.current_driver():
             self.statusBar().showMessage(f"Click Extract to fill the palette with the {self.current_driver().value} driver")
 
@@ -699,6 +724,9 @@ class MainWindow(QMainWindow):
         self._current_modified_colors = []
         self.image_view.set_pil_image(img)
         self.example_scene.clear()
+        self.terminal_preview.clear()
+        self.scene_stack.setCurrentWidget(self.example_scene)
+        self._scene_box.setTitle("Example Scene")
         self.results_panel.clear()
         self.results_panel.set_theme_name(apply_bias_suffix(resolved.stem, self.current_theme_bias()))
         self.recent_dirs.set(LOAD_DIR, resolved.parent)
@@ -820,11 +848,14 @@ class MainWindow(QMainWindow):
         if self._pil_image is None or not self.extract_button.isEnabled():
             return
         config = self.current_extraction_config()
+        terminal = config.driver is ExtractionDriver.TERMINAL
+        if self._raw_result is not None and (self._raw_result.config.driver is ExtractionDriver.TERMINAL) != terminal:
+            self._locked_raw_colors = {}  # a terminal slot and a UI swatch at the same index are unrelated
         self._locked_raw_colors = {
-            idx: rgb for idx, rgb in self._locked_raw_colors.items() if 0 <= idx < config.num_colors
+            idx: rgb for idx, rgb in self._locked_raw_colors.items() if 0 <= idx < config.palette_size
         }
         if self._custom_role_by_index is not None and (
-            len(self._custom_role_by_index) != config.num_colors or config.driver is ExtractionDriver.SLOTS
+            len(self._custom_role_by_index) != config.palette_size or config.driver is not ExtractionDriver.BALANCE
         ):
             # In slot mode every color is chosen for its role, so the slots define the roles.
             self._custom_role_by_index = None
@@ -850,14 +881,25 @@ class MainWindow(QMainWindow):
         self._refresh_modified_palette()
         name = self._image_path.name if self._image_path is not None else "image"
         lock_note = f" ({len(self._locked_raw_colors)} locked)" if self._locked_raw_colors else ""
-        what = "Filled {} slots" if config.driver is ExtractionDriver.SLOTS else "Extracted {} colors"
-        self.statusBar().showMessage(f"{what.format(config.num_colors)} from {name}{lock_note}")
+        what = "Extracted {} colors" if config.driver is ExtractionDriver.BALANCE else "Filled {} slots"
+        self.statusBar().showMessage(f"{what.format(config.palette_size)} from {name}{lock_note}")
 
     def _refresh_modified_palette(self) -> None:
         if self._raw_result is None:
             return
         modified = apply_modifiers(self._raw_result.raw_colors, self.current_modifier_config())
         slot_roles = self._raw_result.roles
+        locked = set(self._locked_raw_colors.keys())
+        if is_terminal_roles(slot_roles):
+            self._current_modified_colors = modified
+            self._current_assignment = None  # terminal slots are not UI roles
+            self.terminal_preview.set_palette(modified, slot_roles)  # type: ignore[arg-type]
+            self.scene_stack.setCurrentWidget(self.terminal_preview)
+            self._scene_box.setTitle("Terminal Preview")
+            self.results_panel.set_palette(modified, None, locked_indices=locked, fixed_roles=slot_roles)
+            return
+        self.scene_stack.setCurrentWidget(self.example_scene)
+        self._scene_box.setTitle("Example Scene")
         if self._custom_role_by_index is not None and len(self._custom_role_by_index) == len(modified):
             assignment = build_theme_assignment(modified, self._custom_role_by_index)
         elif slot_roles is not None and len(slot_roles) == len(modified):
@@ -1058,6 +1100,9 @@ class MainWindow(QMainWindow):
         self._current_modified_colors = []
         self.image_view.clear()
         self.example_scene.clear()
+        self.terminal_preview.clear()
+        self.scene_stack.setCurrentWidget(self.example_scene)
+        self._scene_box.setTitle("Example Scene")
         self.results_panel.clear()
         self.extract_button.setEnabled(False)
 

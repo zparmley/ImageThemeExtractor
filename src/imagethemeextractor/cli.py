@@ -78,7 +78,7 @@ def _recipe_from_args(args: argparse.Namespace, base: Recipe | None) -> Recipe:
         fields["source"], fields["palette"] = args.source, None
     elif args.palette is not None:
         fields["source"], fields["palette"] = None, tuple(_color(value) for value in args.palette)
-        if args.colors is None:
+        if args.colors is None and len(args.palette) <= MAX_COLORS:  # 22 colors = a terminal palette
             fields["num_colors"] = len(args.palette)
         # Detection, exclusions, and locks only apply to images; drop the recipe's values.
         fields["exclude_background"], fields["exclude_colors"], fields["locks"] = False, (), ()
@@ -145,7 +145,8 @@ def main(argv=None):
         "--driver",
         choices=[d.value for d in ExtractionDriver],
         help="balance: pick colors for the image's balance, then assign roles (default). "
-        "slots: fill each role directly from the image",
+        "slots: fill each role directly from the image. "
+        "terminal: fill the 22 terminal slots for Ghostty/Kitty themes (--colors is ignored)",
     )
     parser.add_argument("--exclude-background", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument(

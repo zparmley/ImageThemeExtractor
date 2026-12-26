@@ -93,6 +93,18 @@ class TerminalSlots:
             "selection-foreground": self.selection_foreground.rgb,
         }
 
+    def slot_colors(self) -> list[SlotColor]:
+        """All 22 slots in `theme_roles.TERMINAL_ROLES` order (the swatch order)."""
+        return [
+            self.background,
+            self.foreground,
+            *self.palette,
+            self.cursor,
+            self.cursor_text,
+            self.selection_background,
+            self.selection_foreground,
+        ]
+
 
 def _hue_dist(h_rad: np.ndarray | float, target_deg: float) -> np.ndarray | float:
     d = np.abs((np.degrees(h_rad) - target_deg + 180.0) % 360.0 - 180.0)
@@ -230,6 +242,7 @@ def _separate(
     bg: RGB,
     away: float,
     max_chroma: float,
+    fixed: frozenset[int] = frozenset(),
 ) -> dict[int, str]:
     """Push apart ANSI colors (and any that look like the foreground) closer than MIN_SLOT_DISTANCE.
 
@@ -242,13 +255,22 @@ def _separate(
         pairs = []
         slots = sorted(rgb_by_slot)
         for i, a in enumerate(slots):
-            pairs.append((_ok_distance(rgb_by_slot[a], fg), a, None))
+            if a not in fixed:
+                pairs.append((_ok_distance(rgb_by_slot[a], fg), a, None))
             for b in slots[i + 1 :]:
-                pairs.append((_ok_distance(rgb_by_slot[a], rgb_by_slot[b]), a, b))
+                if not (a in fixed and b in fixed):  # locked colors never move
+                    pairs.append((_ok_distance(rgb_by_slot[a], rgb_by_slot[b]), a, b))
+        if not pairs:
+            break
         d, a, b = min(pairs, key=lambda t: t[0])
         if d >= MIN_SLOT_DISTANCE:
             break
-        mover = a if b is None or rank[a] < rank[b] else b
+        if b is not None and a in fixed:
+            mover = b
+        elif b is not None and b in fixed:
+            mover = a
+        else:
+            mover = a if b is None or rank[a] < rank[b] else b
         other_rgb = fg if b is None else rgb_by_slot[a if mover == b else b]
         L, C, H = lch_by_slot[mover]
         target = math.radians(ANSI_HUES[mover])
@@ -278,8 +300,19 @@ def extract_terminal_slots(
     weights: DistributionWeights | None = None,
     keep_mask: Image.Image | None = None,
     seed: int = 42,
+    locked: dict[int, RGB] | None = None,
 ) -> TerminalSlots:
-    """Fill every Ghostty slot from the image. `bias` OFF follows the image's average lightness."""
+    """Fill every terminal slot from the image. `bias` OFF follows the image's average lightness.
+
+    `locked` maps a 0-based index in `theme_roles.TERMINAL_ROLES` order (0 background,
+    1 foreground, 2-9 ANSI 0-7, 10-17 ANSI 8-15, 18 cursor, 19 cursor text, 20-21 selection)
+    to a color that slot keeps; the other slots are fitted around it.
+    """
+    pins = {i: tuple(int(v) for v in rgb) for i, rgb in (locked or {}).items() if 0 <= i < 22}
+
+    def pinned(index: int, default: SlotColor) -> SlotColor:
+        return SlotColor(pins[index], "found", "locked") if index in pins else default  # type: ignore[arg-type]
+
     pixels = load_image_pixels(source, keep_mask=keep_mask)
     lab = srgb_to_oklab(pixels)
     lch = oklab_to_oklch(lab)
@@ -296,27 +329,31 @@ def extract_terminal_slots(
     fl, fc, fh = _anchor(lch_c, cluster_w, not light)
     bg_rgb = oklch_to_srgb_gamut_mapped(BG_LIGHT_L if light else BG_DARK_L, min(bc, BG_MAX_CHROMA), bh)
     fg_rgb = oklch_to_srgb_gamut_mapped(FG_LIGHT_L if light else FG_DARK_L, min(fc, FG_MAX_CHROMA), fh)
-    background = SlotColor(bg_rgb, "found", f"calm {'light' if light else 'dark'} region L{bl:.2f}")
-    foreground = SlotColor(fg_rgb, "found", f"calm {'dark' if light else 'light'} region L{fl:.2f}")
+    background = pinned(0, SlotColor(bg_rgb, "found", f"calm {'light' if light else 'dark'} region L{bl:.2f}"))
+    foreground = pinned(1, SlotColor(fg_rgb, "found", f"calm {'dark' if light else 'light'} region L{fl:.2f}"))
+    bg_rgb, fg_rgb = background.rgb, foreground.rgb
 
     dark_end, light_end = (fg_rgb, bg_rgb) if light else (bg_rgb, fg_rgb)
     palette: list[SlotColor | None] = [None] * 16
-    palette[0] = SlotColor(_mix(dark_end, light_end, 0.12), "derived", "fg/bg blend")
-    palette[8] = SlotColor(bright_black(bg_rgb, dark_end, light_end), "derived", "fg/bg blend, readable as dim text")
-    palette[7] = SlotColor(_mix(light_end, dark_end, 0.14), "derived", "fg/bg blend")
-    palette[15] = SlotColor(_mix(light_end, dark_end, 0.04), "derived", "fg/bg blend")
+    palette[0] = pinned(2, SlotColor(_mix(dark_end, light_end, 0.12), "derived", "fg/bg blend"))
+    palette[8] = pinned(10, SlotColor(bright_black(bg_rgb, dark_end, light_end), "derived", "fg/bg blend, readable as dim text"))
+    palette[7] = pinned(9, SlotColor(_mix(light_end, dark_end, 0.14), "derived", "fg/bg blend"))
+    palette[15] = pinned(17, SlotColor(_mix(light_end, dark_end, 0.04), "derived", "fg/bg blend"))
 
     chromatic = lch[:, 1] >= MIN_PIXEL_CHROMA
     pools: list[_Pool] = []
     taken: list[float] = []
+    locked_ansi = {slot: pins[slot + 2] for slot in ANSI_HUES if slot + 2 in pins}
     for slot, target in ANSI_HUES.items():
+        if slot in locked_ansi:
+            continue
         pool = _slot_pool(slot, target, lab, lch, chromatic, invent, taken, seed)
         pools.append(pool)
         taken.append(math.degrees(float(pool.cands[int(np.argmax(pool.weights)), 2])) % 360.0)
 
     # Distance from the background is not a virtue here (legibility is enforced separately),
-    # so only the foreground counts as an existing color to stay away from.
-    anchors = [srgb_to_oklab(np.array(fg_rgb, dtype=np.uint8))]
+    # so only the foreground (and locked ANSI colors) count as existing colors to stay away from.
+    anchors = [srgb_to_oklab(np.array(c, dtype=np.uint8)) for c in (fg_rgb, *locked_ansi.values())]
     chosen = _choose(pools, weights or DistributionWeights.BALANCED, anchors)
 
     lch_by_slot: dict[int, list[float]] = {}
@@ -328,25 +365,39 @@ def extract_terminal_slots(
             L = threshold + MAX_PAST_LEGIBLE * away  # e.g. a shadow-dark red lifted back to a readable red
         rgb, L = _legible(float(L), float(C), float(H), bg_rgb, TEXT_CONTRAST, away)
         lch_by_slot[slot], rgb_by_slot[slot] = [L, float(C), float(H)], rgb
+    for slot, rgb in locked_ansi.items():
+        lch_by_slot[slot] = [float(v) for v in oklab_to_oklch(srgb_to_oklab(np.array(rgb, dtype=np.uint8)))]
+        rgb_by_slot[slot] = rgb  # type: ignore[assignment]
     kind_rank = {"invented": 0, "nudged": 1, "found": 2}
     rank = {p.slot: (kind_rank[p.kind], p.share) for p in pools}
+    rank.update({slot: (3, 1.0) for slot in locked_ansi})
     max_chroma = max(0.12, float(np.percentile(lch[chromatic, 1], 90)) + 0.04) if chromatic.any() else 0.10
-    separated = _separate(lch_by_slot, rgb_by_slot, rank, fg_rgb, bg_rgb, away, max_chroma)
+    separated = _separate(
+        lch_by_slot, rgb_by_slot, rank, fg_rgb, bg_rgb, away, max_chroma, fixed=frozenset(locked_ansi)
+    )
 
-    for pool in pools:
-        slot = pool.slot
+    kinds = {p.slot: (p.kind, p.note) for p in pools}
+    kinds.update({slot: ("found", "locked") for slot in locked_ansi})
+    for slot in ANSI_HUES:
+        kind, note = kinds[slot]
         L, C, H = lch_by_slot[slot]
-        note = pool.note + (f"; {separated[slot]}" if slot in separated else "")
-        palette[slot] = SlotColor(rgb_by_slot[slot], pool.kind, note)
+        note = note + (f"; {separated[slot]}" if slot in separated else "")
+        palette[slot] = SlotColor(rgb_by_slot[slot], kind, note)  # type: ignore[arg-type]
         bright_l = min(1.0, max(0.0, L + BRIGHT_LIGHTNESS_SHIFT * away))
-        palette[slot + 8] = SlotColor(oklch_to_srgb_gamut_mapped(bright_l, C * BRIGHT_CHROMA_SCALE, H), pool.kind, "bright")
+        bright = SlotColor(oklch_to_srgb_gamut_mapped(bright_l, C * BRIGHT_CHROMA_SCALE, H), kind, "bright")  # type: ignore[arg-type]
+        palette[slot + 8] = pinned(slot + 10, bright)
 
-    # Cursor: the image's most salient chromatic cluster (vivid and not tiny).
+    # Cursor: the image's most salient vivid cluster (vivid and not tiny). Large dull
+    # regions would otherwise win on size alone, so they only count when nothing is vivid.
     salience = lch_c[:, 1] * np.sqrt(cluster_w)
+    vivid = lch_c[:, 1] >= MIN_SLOT_CHROMA
+    if vivid.any():
+        salience = np.where(vivid, salience, -1.0)
     ci = int(np.argmax(salience))
     cursor_rgb, _ = _legible(float(lch_c[ci, 0]), float(lch_c[ci, 1]), float(lch_c[ci, 2]), bg_rgb, CURSOR_CONTRAST, away)
-    cursor = SlotColor(cursor_rgb, "found", "most salient color")
-    cursor_text = SlotColor(bg_rgb if wcag_contrast_ratio(cursor_rgb, bg_rgb) >= wcag_contrast_ratio(cursor_rgb, fg_rgb) else fg_rgb, "derived")
+    cursor = pinned(18, SlotColor(cursor_rgb, "found", "most salient color"))
+    cursor_rgb = cursor.rgb
+    cursor_text = pinned(19, SlotColor(bg_rgb if wcag_contrast_ratio(cursor_rgb, bg_rgb) >= wcag_contrast_ratio(cursor_rgb, fg_rgb) else fg_rgb, "derived"))
 
     # Selection: background tinted toward the cursor color, backing off until text stays readable.
     t = 0.30
@@ -361,8 +412,8 @@ def extract_terminal_slots(
         foreground=foreground,
         cursor=cursor,
         cursor_text=cursor_text,
-        selection_background=SlotColor(selection, "derived", "bg tinted toward cursor"),
-        selection_foreground=SlotColor(fg_rgb, "derived"),
+        selection_background=pinned(20, SlotColor(selection, "derived", "bg tinted toward cursor")),
+        selection_foreground=pinned(21, SlotColor(fg_rgb, "derived")),
     )
 
 

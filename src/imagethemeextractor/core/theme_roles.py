@@ -13,7 +13,15 @@ from imagethemeextractor.core.color_space import (
     srgb_to_oklab,
     wcag_contrast_ratio,
 )
-from imagethemeextractor.core.models import MAX_COLORS, MIN_COLORS, RGB, ThemeAssignment, ThemeBias
+from imagethemeextractor.core.models import (
+    MAX_COLORS,
+    MIN_COLORS,
+    RGB,
+    TERMINAL_SLOT_COUNT,
+    ExtractionDriver,
+    ThemeAssignment,
+    ThemeBias,
+)
 
 ROLE_ORDER: tuple[str, ...] = (
     "Background",
@@ -35,6 +43,34 @@ ROLE_ORDER: tuple[str, ...] = (
 )
 if len(ROLE_ORDER) != MAX_COLORS:
     raise RuntimeError(f"ROLE_ORDER length ({len(ROLE_ORDER)}) must match MAX_COLORS ({MAX_COLORS})")
+
+
+ANSI_NAMES: tuple[str, ...] = ("Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White")
+# Terminal slots in swatch order: these are fixed slots, not swappable roles.
+TERMINAL_ROLES: tuple[str, ...] = (
+    "Background",
+    "Foreground",
+    *ANSI_NAMES,
+    *(f"Bright {name}" for name in ANSI_NAMES),
+    "Cursor",
+    "Cursor Text",
+    "Selection Background",
+    "Selection Foreground",
+)
+if len(TERMINAL_ROLES) != TERMINAL_SLOT_COUNT:
+    raise RuntimeError("TERMINAL_ROLES must match TERMINAL_SLOT_COUNT")
+
+
+def is_terminal_roles(roles: Sequence[str] | None) -> bool:
+    """True when `roles` are the terminal slots (in any order)."""
+    return roles is not None and len(roles) == len(TERMINAL_ROLES) and set(roles) == set(TERMINAL_ROLES)
+
+
+def expected_roles(num_colors: int, driver: ExtractionDriver) -> tuple[str, ...]:
+    """Roles a palette must carry: terminal slots for the terminal driver, else UI roles."""
+    if driver is ExtractionDriver.TERMINAL:
+        return TERMINAL_ROLES
+    return active_roles_for_count(num_colors)
 
 
 def active_roles_for_count(count: int) -> tuple[str, ...]:

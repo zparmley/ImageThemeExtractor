@@ -17,7 +17,7 @@ from imagethemeextractor.core.models import (
     ModifierConfig,
     ThemeBias,
 )
-from imagethemeextractor.core.theme_roles import active_roles_for_count
+from imagethemeextractor.core.theme_roles import expected_roles
 
 def _validate_rgb(item: Any) -> RGB:
     if not isinstance(item, (list, tuple)) or len(item) != 3:
@@ -46,16 +46,16 @@ class ThemePreset:
         object.__setattr__(self, "name", cleaned)
 
         if self.colors is not None:
-            if len(self.colors) != self.extraction.num_colors:
+            if len(self.colors) != self.extraction.palette_size:
                 raise ValueError(
-                    f"Preset colors count ({len(self.colors)}) must match num_colors ({self.extraction.num_colors})"
+                    f"Preset colors count ({len(self.colors)}) must match num_colors ({self.extraction.palette_size})"
                 )
             validated_colors = [_validate_rgb(c) for c in self.colors]
             object.__setattr__(self, "colors", validated_colors)
 
         if self.role_by_index is not None:
-            expected = set(active_roles_for_count(self.extraction.num_colors))
-            if len(self.role_by_index) != self.extraction.num_colors or set(self.role_by_index) != expected:
+            expected = set(expected_roles(self.extraction.num_colors, self.extraction.driver))
+            if len(self.role_by_index) != len(expected) or set(self.role_by_index) != expected:
                 raise ValueError("Preset role_by_index must match active roles for num_colors")
             object.__setattr__(self, "role_by_index", list(self.role_by_index))
 

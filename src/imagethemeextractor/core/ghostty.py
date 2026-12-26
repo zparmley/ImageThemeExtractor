@@ -27,7 +27,7 @@ from imagethemeextractor.core.color_space import (
     wcag_contrast_ratio,
 )
 from imagethemeextractor.core.models import RGB
-from imagethemeextractor.core.theme_roles import assign_theme_roles
+from imagethemeextractor.core.theme_roles import ANSI_NAMES, assign_theme_roles, is_terminal_roles
 
 # ANSI slot -> target OKLCH hue in degrees (red, green, yellow, blue, magenta, cyan)
 ANSI_HUES: dict[int, float] = {1: 25.0, 2: 145.0, 3: 95.0, 4: 260.0, 5: 330.0, 6: 200.0}
@@ -114,8 +114,27 @@ def _match_ansi_hues(colors: Sequence[RGB]) -> dict[int, RGB]:
     return matched
 
 
+def terminal_mapping_from_slots(colors: Sequence[RGB], roles: Sequence[str]) -> dict[str, object]:
+    """The terminal mapping for colors that are already terminal slots (terminal driver)."""
+    by_name = {role: tuple(int(v) for v in rgb) for role, rgb in zip(roles, colors)}
+    return {
+        "palette": [by_name[name] for name in ANSI_NAMES] + [by_name[f"Bright {name}"] for name in ANSI_NAMES],
+        "background": by_name["Background"],
+        "foreground": by_name["Foreground"],
+        "cursor-color": by_name["Cursor"],
+        "cursor-text": by_name["Cursor Text"],
+        "selection-background": by_name["Selection Background"],
+        "selection-foreground": by_name["Selection Foreground"],
+    }
+
+
 def ghostty_colors(colors: Sequence[RGB], roles: Sequence[str] | None = None) -> dict[str, object]:
-    """Return {"palette": [16 RGB], "background": RGB, ...} for a 2..16 color palette."""
+    """Return {"palette": [16 RGB], "background": RGB, ...} for a 2..16 color palette.
+
+    Colors labelled with terminal slots (from the terminal driver) are used as they are.
+    """
+    if is_terminal_roles(roles):
+        return terminal_mapping_from_slots(colors, roles)  # type: ignore[arg-type]
     if len(colors) < 2:
         raise ValueError(f"Ghostty export needs at least 2 colors, got {len(colors)}")
     by_role = _role_colors(colors, roles)

@@ -48,6 +48,7 @@ class ColorCardWidget(QFrame):
         available_roles: Sequence[str] = (),
         locked: bool = False,
         parent: QWidget | None = None,
+        role_fixed: bool = False,
     ) -> None:
         super().__init__(parent)
         self._index = index
@@ -95,6 +96,9 @@ class ColorCardWidget(QFrame):
             self.role_combo.setCurrentText(role)
         self.role_combo.blockSignals(False)
         self.role_combo.setVisible(bool(roles))
+        if role_fixed:  # terminal slots are positions, not swappable roles
+            self.role_combo.setEnabled(False)
+            self.role_combo.setToolTip("Terminal slot (fixed)")
         self.role_combo.currentTextChanged.connect(
             lambda new_role: self.roleChangeRequested.emit(self._index, new_role)
         )
@@ -321,7 +325,9 @@ class ResultsPanelWidget(QWidget):
         colors: Sequence[RGB],
         assignment: ThemeAssignment | None = None,
         locked_indices: set[int] | None = None,
+        fixed_roles: Sequence[str] | None = None,
     ) -> None:
+        """Show swatches. `fixed_roles` labels each swatch with a slot that cannot be reassigned."""
         self._clear_cards()
         self._colors = list(colors)
 
@@ -337,11 +343,14 @@ class ResultsPanelWidget(QWidget):
             return
 
         self._empty_label.hide()
-        roles = list(assignment.role_by_index) if assignment is not None else []
+        if fixed_roles is not None:
+            roles = list(fixed_roles)
+        else:
+            roles = list(assignment.role_by_index) if assignment is not None else []
         self._roles = list(roles)
         available_roles = (
             active_roles_for_count(len(self._colors))
-            if assignment is not None and MIN_COLORS <= len(self._colors) <= MAX_COLORS
+            if fixed_roles is None and assignment is not None and MIN_COLORS <= len(self._colors) <= MAX_COLORS
             else ()
         )
         locked_set = locked_indices or set()
@@ -355,6 +364,7 @@ class ResultsPanelWidget(QWidget):
                 role=role,
                 available_roles=available_roles,
                 locked=(idx in locked_set),
+                role_fixed=fixed_roles is not None,
             )
             card.clicked.connect(self.colorCopied.emit)
             card.lockToggled.connect(self.lockToggled.emit)
@@ -362,7 +372,7 @@ class ResultsPanelWidget(QWidget):
             self._list_layout.insertWidget(insert_pos + idx, card)
             self._cards.append(card)
 
-        self.auto_roles_button.setEnabled(True)
+        self.auto_roles_button.setEnabled(fixed_roles is None)
         self.export_combo.setEnabled(True)
         self.copy_button.setEnabled(True)
         self.export_button.setEnabled(True)

@@ -31,7 +31,7 @@ from imagethemeextractor.core.models import (
     ThemeBias,
 )
 from imagethemeextractor.core.theme_names import apply_bias_suffix
-from imagethemeextractor.core.theme_roles import active_roles_for_count
+from imagethemeextractor.core.theme_roles import TERMINAL_ROLES, expected_roles
 
 RECIPE_KIND = "imagethemeextractor.recipe"
 RECIPE_SCHEMA_VERSION = 1
@@ -142,12 +142,12 @@ class Recipe:
         w = self.weights
         if any(not math.isfinite(v) or v < 0 for v in (w.dominant, w.disparate, w.gradient)):
             raise ValueError("Weights must be finite and nonnegative")
-        ExtractionConfig(self.num_colors, self.weights, self.seed, self.theme_bias)
+        size = ExtractionConfig(self.num_colors, self.weights, self.seed, self.theme_bias, self.driver).palette_size
 
         if self.palette is not None:
-            if len(self.palette) != self.num_colors:
+            if len(self.palette) != size:
                 raise ValueError(
-                    f"Palette has {len(self.palette)} colors but num_colors is {self.num_colors}"
+                    f"Palette has {len(self.palette)} colors but {size} are needed"
                 )
             if self.exclude_background or self.exclude_colors or self.locks:
                 raise ValueError("A palette cannot use background detection, color exclusions, or locks")
@@ -157,7 +157,7 @@ class Recipe:
 
         locks: dict[int, RGB] = {}
         for slot, rgb in self.locks:
-            if not isinstance(slot, int) or not 0 <= slot < self.num_colors:
+            if not isinstance(slot, int) or not 0 <= slot < size:
                 raise ValueError(f"Lock slot {slot + 1 if isinstance(slot, int) else slot!r} is out of range")
             if slot in locks:
                 raise ValueError(f"Duplicate lock slot: {slot + 1}")
@@ -166,7 +166,7 @@ class Recipe:
 
         if self.roles is not None:
             roles = tuple(str(r) for r in self.roles)
-            if sorted(roles) != sorted(active_roles_for_count(self.num_colors)):
+            if sorted(roles) != sorted(expected_roles(self.num_colors, self.driver)):
                 raise ValueError("roles must include each active role exactly once")
             object.__setattr__(self, "roles", roles)
 
@@ -331,7 +331,7 @@ class Recipe:
         try:
             driver = ExtractionDriver(str(driver_raw).strip().lower())
         except ValueError:
-            raise ValueError(f"Invalid driver {driver_raw!r}; expected balance or slots") from None
+            raise ValueError(f"Invalid driver {driver_raw!r}; expected balance, slots, or terminal") from None
 
         result = data.get("result")
         result_colors = None
@@ -417,7 +417,7 @@ def recipe_cli_args(recipe: Recipe, format_path: Callable[[Path], str]) -> list[
         args += ["--source", format_path(recipe.source), "--colors", str(recipe.num_colors),
                  "--seed", str(recipe.seed), "--bias", recipe.theme_bias.value, "--weights",
                  str(w.dominant), str(w.disparate), str(w.gradient)]
-        if recipe.driver is ExtractionDriver.SLOTS:
+        if recipe.driver is not ExtractionDriver.BALANCE:
             args += ["--driver", recipe.driver.value]
         if recipe.exclude_background:
             args.append("--exclude-background")
@@ -463,6 +463,8 @@ def render_recipe(recipe: Recipe) -> str:
         roles = list(recipe.roles)
     elif slot_roles is not None:
         roles = list(slot_roles)  # slot-driven: each color was chosen for its role
+    elif config.driver is ExtractionDriver.TERMINAL:
+        roles = list(TERMINAL_ROLES)  # a saved terminal palette is already in slot order
     else:
         roles = assign_theme_roles(colors, config.theme_bias).role_by_index
     return export_palette(colors, FORMAT_KEYS[recipe.effective_format()], roles, recipe.effective_theme_name())

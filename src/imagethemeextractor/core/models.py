@@ -11,6 +11,7 @@ RGB = tuple[int, int, int]
 
 MIN_COLORS: int = 2
 MAX_COLORS: int = 16
+TERMINAL_SLOT_COUNT: int = 22  # background, foreground, 16 ANSI colors, cursor pair, selection pair
 DEFAULT_EXCLUSION_THRESHOLD: float = 0.10
 
 
@@ -59,10 +60,13 @@ class ExtractionDriver(str, Enum):
     Gradient triangle), then assign semantic roles to them.
     SLOTS: fill each semantic role directly from the image; the triangle ranks candidates
     within each role.
+    TERMINAL: fill the 22 terminal slots (background, foreground, ANSI 0-15, cursor,
+    selection) directly from the image. The palette size is fixed; `num_colors` is unused.
     """
 
     BALANCE = "balance"
     SLOTS = "slots"
+    TERMINAL = "terminal"
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,11 @@ class ExtractionConfig:
             raise ValueError(
                 f"num_colors must be between {MIN_COLORS} and {MAX_COLORS}, got {self.num_colors}"
             )
+
+    @property
+    def palette_size(self) -> int:
+        """Number of colors this config extracts: `num_colors`, or 22 for terminal slots."""
+        return TERMINAL_SLOT_COUNT if self.driver is ExtractionDriver.TERMINAL else self.num_colors
 
 
 @dataclass(frozen=True)
