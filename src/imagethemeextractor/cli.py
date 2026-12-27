@@ -50,7 +50,7 @@ def _parse_locks(items: list[str]) -> tuple[tuple[int, tuple[int, int, int]], ..
 
 
 def _effective_format(args: argparse.Namespace, base: Recipe | None) -> str | None:
-    """`--format` wins; a new `--destination` extension picks css/python/kitty/nvim; `.json` keeps a JSON variant."""
+    """`--format` wins; a new `--destination` extension picks css/python/kitty/nvim/halloy; `.json` keeps a JSON variant."""
     if args.format is not None:
         return args.format
     recipe_format = base.format if base is not None else None
@@ -58,7 +58,7 @@ def _effective_format(args: argparse.Namespace, base: Recipe | None) -> str | No
         return recipe_format
     by_extension = format_for_destination(args.destination)
     suffix = args.destination.suffix.lower()
-    if suffix in (".css", ".py", ".conf", ".lua"):
+    if suffix in (".css", ".py", ".conf", ".lua", ".toml"):
         return by_extension
     if suffix == ".json":
         return recipe_format if recipe_format in ("json-rgb", "json-hex") else "json-rgb"

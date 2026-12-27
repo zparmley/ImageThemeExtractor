@@ -772,3 +772,31 @@ Added a seventh export format, `Neovim Colorscheme` (`--format nvim`, or a `.lua
 - `src/imagethemeextractor/core/exporters.py`, `core/recipes.py`, `cli.py` — `ExportFormat.NVIM`, the `nvim` format key, `.lua` inference, and the slug file name.
 - `tests/test_nvim.py` — Layout, group and color references, legibility across drivers and biases, verbatim terminal slots, naming, CLI inference, and loading in Neovim.
 - `README.md`, `INTEGRATE.md` — Documented the Neovim format.
+
+## 2026-12-27.0 Add Halloy Theme export format
+
+Author: claude-code/claude-opus-5-5
+Areas: core, cli, tests, docs
+
+### Summary
+
+Added an eighth export format, `Halloy Theme` (`--format halloy`, or a `.toml` destination). The format writes a TOML theme for the Halloy IRC client. The keys come from Halloy's custom theme guide (`docs/guides/custom-themes.md` in squidowl/halloy). The halloy.chat page returned 404, so the docs were read from the repository.
+
+### Outcomes
+
+- `core/halloy.py` builds on `nvim.nvim_palette`, so a Halloy theme matches the terminal and Neovim themes made from the same image, and the theme works with every driver.
+- Every documented key in `[general]`, `[text]`, `[buffer]`, both button tables, and `[formatting]` is set, so no key falls back to transparent. Server messages set `default`, `fail`, and `warn`.
+- The default file name is the hyphenated slug used for Neovim, because Halloy also selects themes by file name.
+- Parsed the output with `tomllib` and checked it against the documented schema. Checked rendered mock chat windows for the Terminal, Slots, and Balance drivers in Light and Dark. Halloy has no headless mode, so the theme was not loaded in the app.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes.
+
+### Decisions
+
+- **D-049**: Halloy reuses the Neovim derived palette, not the UI roles. One derivation keeps the terminal, editor, and chat themes from an image consistent, and that derivation already guarantees 4.5:1 text on every surface.
+
+### Changelog
+
+- `src/imagethemeextractor/core/halloy.py` — New Halloy mapping and TOML formatter.
+- `src/imagethemeextractor/core/exporters.py`, `core/recipes.py`, `cli.py` — `ExportFormat.HALLOY`, the `halloy` format key, `.toml` inference, and the slug file name.
+- `tests/test_halloy.py` — Schema conformance, legibility across drivers and biases, naming, and CLI inference.
+- `README.md`, `INTEGRATE.md` — Documented the Halloy format.

@@ -28,7 +28,7 @@ This guide is a self-contained specification for consuming color themes exported
 
 ## 1. Output formats
 
-ImageThemeExtractor exports themes in seven formats. Four of them carry the semantic roles directly. `Ghostty Theme` and `Kitty Theme` map them onto a terminal theme, and `Neovim Colorscheme` builds an editor theme on that terminal theme (see 1.9, 1.10, and 1.12). The examples below are real, unmodified 6-color exports (`--colors 6 --bias dark --theme-name alpine_dark`) of the same palette.
+ImageThemeExtractor exports themes in eight formats. Four of them carry the semantic roles directly. `Ghostty Theme` and `Kitty Theme` map them onto a terminal theme. `Neovim Colorscheme` and `Halloy Theme` build an editor theme and a chat-client theme on that terminal theme (see 1.9, 1.10, 1.12, and 1.13). The examples below are real, unmodified 6-color exports (`--colors 6 --bias dark --theme-name alpine_dark`) of the same palette.
 
 | Format (GUI label) | CLI `--format` | File extension | Value representation |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ ImageThemeExtractor exports themes in seven formats. Four of them carry the sema
 | `Ghostty Theme` | `ghostty` | none | Lowercase 6-digit hex `#rrggbb` in Ghostty `key = value` lines |
 | `Kitty Theme` | `kitty` | `.conf` | Lowercase 6-digit hex `#rrggbb` in Kitty `key value` lines |
 | `Neovim Colorscheme` | `nvim` | `.lua` | Lowercase 6-digit hex `"#rrggbb"` strings in a Lua table |
+| `Halloy Theme` | `halloy` | `.toml` | Lowercase 6-digit hex `"#rrggbb"` strings in TOML tables |
 
 ### 1.1 JSON (RGB)
 
@@ -185,8 +186,8 @@ Neither case occurs in standard GUI or CLI exports, which always assign a 1-to-1
 
 ### 1.8 File extensions, default filenames, and clipboard payload
 
-- **Extensions:** `.json` for both JSON formats, `.py` for Python (RGB), `.css` for CSS Variables, no extension for Ghostty Theme (Ghostty looks themes up by bare file name), `.conf` for Kitty Theme, and `.lua` for Neovim Colorscheme. The Neovim default file name is the theme name in lowercase, with runs of other characters replaced by `-` (for example `moth-on-deck.lua`), because `:colorscheme` looks the scheme up by file name.
-- **CLI format inference:** When `--format` is omitted on the CLI, `.css` selects CSS Variables, `.py` selects Python (RGB), `.conf` selects Kitty Theme, `.lua` selects Neovim Colorscheme, and any other extension (including `.json`) defaults to JSON (RGB). Ghostty Theme is never inferred; pass `--format ghostty`.
+- **Extensions:** `.json` for both JSON formats, `.py` for Python (RGB), `.css` for CSS Variables, no extension for Ghostty Theme (Ghostty looks themes up by bare file name), `.conf` for Kitty Theme, `.lua` for Neovim Colorscheme, and `.toml` for Halloy Theme. The Neovim and Halloy default file name is the theme name in lowercase, with runs of other characters replaced by `-` (for example `moth-on-deck.lua`), because both apps look the theme up by file name.
+- **CLI format inference:** When `--format` is omitted on the CLI, `.css` selects CSS Variables, `.py` selects Python (RGB), `.conf` selects Kitty Theme, `.lua` selects Neovim Colorscheme, `.toml` selects Halloy Theme, and any other extension (including `.json`) defaults to JSON (RGB). Ghostty Theme is never inferred; pass `--format ghostty`.
 - **Default save filename (GUI):** Takes the theme name (or `"theme"` if blank), replaces runs of `<>:"/\|?*` and ASCII control characters (`0x00`–`0x1F`) with `_`, strips leading/trailing spaces and dots, falls back to `"theme"` if empty, and appends the extension unless the name already ends with it (case-insensitive).
 - **File vs. clipboard:** Saved files (GUI **Export** and CLI) end with a trailing newline (`\n`). The GUI **Copy** button places the exact same formatted text on the clipboard **without** a trailing newline. (Clicking an individual swatch card copies only its `#RRGGBB` hex code, not a theme.)
 
@@ -230,6 +231,19 @@ The colors come from the terminal mapping (1.9, or the slots themselves for a Te
 - Diagnostics: error red, warning yellow, info blue, hint cyan, ok green. Git signs and the `Added`/`Changed`/`Removed` groups use green, blue, and red.
 - The cursor, the current line number, the selected tab, and `IncSearch` use the cursor color.
 - Tree-sitter groups link to these groups through Neovim's defaults. The scheme also sets the groups that Neovim colors itself, such as `@variable`.
+
+
+### 1.13 Halloy Theme
+
+A theme for the [Halloy](https://halloy.chat) IRC client: three `#` comment lines (the theme name, a generator line, and install instructions), then the TOML tables `[general]`, `[text]`, `[buffer]`, `[buffer.server_messages]`, `[buttons.primary]`, `[buttons.secondary]`, and `[formatting]`. Every value is a `"#rrggbb"` string, except `buffer.action`, which is `{ color = "#rrggbb", font_style = "italic" }`. Halloy loads `themes/<name>.toml` from its config folder when `config.toml` sets `theme = "<name>"` as a root key, before any section.
+
+The colors come from the same derived palette as the Neovim scheme (1.12, `core/halloy.py`):
+
+- The sidebar (`general.background`, primary buttons, the title bar, and the input) is the surface tint. The chat buffer is the background. Selected items use the selection color. The focus border and the unread indicator use the cursor color.
+- `text.primary` is the foreground. `text.secondary` and `buffer.topic` are the background blended toward the foreground until 4.6:1. Success, error, warning, info, debug, and tertiary are green, red, yellow, cyan, blue, and magenta.
+- Nicknames are cyan, URLs blue, actions green italic, and code bright cyan. Timestamps, offline nicknames, rule text, and server messages use the 3:1 comment color, except failures (red) and warnings (yellow).
+- Mentions (`buffer.highlight`) use the yellow-tinted search background.
+- The 16 IRC formatting colors map onto the ANSI colors. Orange and brown blend red toward yellow, and fall back to yellow or red if the blend drops below 4.5:1.
 
 ---
 

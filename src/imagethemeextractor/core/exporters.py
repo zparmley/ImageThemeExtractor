@@ -9,6 +9,7 @@ from typing import Sequence
 
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.ghostty import format_ghostty
+from imagethemeextractor.core.halloy import format_halloy
 from imagethemeextractor.core.kitty import format_kitty
 from imagethemeextractor.core.nvim import colorscheme_name, format_nvim
 from imagethemeextractor.core.models import RGB
@@ -25,6 +26,7 @@ class ExportFormat(str, Enum):
     GHOSTTY = "Ghostty Theme"
     KITTY = "Kitty Theme"
     NVIM = "Neovim Colorscheme"
+    HALLOY = "Halloy Theme"
 
 
 def export_extension(fmt: ExportFormat) -> str:
@@ -41,6 +43,8 @@ def export_extension(fmt: ExportFormat) -> str:
         return ".conf"
     if fmt is ExportFormat.NVIM:
         return ".lua"
+    if fmt is ExportFormat.HALLOY:
+        return ".toml"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -58,14 +62,17 @@ def export_file_filter(fmt: ExportFormat) -> str:
         return "Kitty Themes (*.conf);;All Files (*)"
     if fmt is ExportFormat.NVIM:
         return "Neovim Colorschemes (*.lua);;All Files (*)"
+    if fmt is ExportFormat.HALLOY:
+        return "Halloy Themes (*.toml);;All Files (*)"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
 def default_export_filename(theme_name: str | None, fmt: ExportFormat) -> str:
     """Build a sanitized default filename `<theme_name><ext>` for saving."""
     ext = export_extension(fmt)
-    if fmt is ExportFormat.NVIM:
-        return f"{colorscheme_name(theme_name)}{ext}"  # :colorscheme loads colors/<name>.lua
+    if fmt in (ExportFormat.NVIM, ExportFormat.HALLOY):
+        # The app loads the theme by file name (:colorscheme <name>, theme = "<name>").
+        return f"{colorscheme_name(theme_name)}{ext}"
     raw = (theme_name or "").strip() or "theme"
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw).strip(" .")
     base = cleaned or "theme"
@@ -139,6 +146,8 @@ def export_palette(
         return format_kitty(colors, roles, theme_name)
     if fmt is ExportFormat.NVIM:
         return format_nvim(colors, roles, theme_name)
+    if fmt is ExportFormat.HALLOY:
+        return format_halloy(colors, roles, theme_name)
 
     entries = _build_export_entries(colors, roles)
     resolved_name = (theme_name or "").strip() or "theme"

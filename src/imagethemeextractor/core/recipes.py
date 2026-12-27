@@ -44,6 +44,7 @@ FORMAT_KEYS: dict[str, ExportFormat] = {
     "ghostty": ExportFormat.GHOSTTY,
     "kitty": ExportFormat.KITTY,
     "nvim": ExportFormat.NVIM,
+    "halloy": ExportFormat.HALLOY,
 }
 MODIFIER_FIELDS = ("warmth", "saturation", "lightness", "depth")
 _DEFAULT_WEIGHTS = DistributionWeights(1.0, 1.0, 1.0)
@@ -60,8 +61,9 @@ def parse_hex(value: str) -> RGB:
 
 
 def format_for_destination(destination: Path) -> str:
-    """The CLI's format rule: `.css` → css, `.py` → python, `.conf` → kitty, `.lua` → nvim, anything else → json-rgb."""
-    return {".css": "css", ".py": "python", ".conf": "kitty", ".lua": "nvim"}.get(destination.suffix.lower(), "json-rgb")
+    """The CLI's format rule: `.css` → css, `.py` → python, `.conf` → kitty, `.lua` → nvim, `.toml` → halloy,
+    anything else → json-rgb."""
+    return {".css": "css", ".py": "python", ".conf": "kitty", ".lua": "nvim", ".toml": "halloy"}.get(destination.suffix.lower(), "json-rgb")
 
 
 def _check_rgb(rgb: Any) -> RGB:
