@@ -10,6 +10,7 @@ from typing import Sequence
 from imagethemeextractor.core.color_space import rgb_to_hex
 from imagethemeextractor.core.ghostty import format_ghostty
 from imagethemeextractor.core.kitty import format_kitty
+from imagethemeextractor.core.nvim import colorscheme_name, format_nvim
 from imagethemeextractor.core.models import RGB
 from imagethemeextractor.core.theme_roles import ROLE_ORDER
 
@@ -23,6 +24,7 @@ class ExportFormat(str, Enum):
     CSS_VARS = "CSS Variables"
     GHOSTTY = "Ghostty Theme"
     KITTY = "Kitty Theme"
+    NVIM = "Neovim Colorscheme"
 
 
 def export_extension(fmt: ExportFormat) -> str:
@@ -37,6 +39,8 @@ def export_extension(fmt: ExportFormat) -> str:
         return ""  # Ghostty finds themes by bare file name in ~/.config/ghostty/themes/
     if fmt is ExportFormat.KITTY:
         return ".conf"
+    if fmt is ExportFormat.NVIM:
+        return ".lua"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -52,12 +56,16 @@ def export_file_filter(fmt: ExportFormat) -> str:
         return "Ghostty Themes (*);;All Files (*)"
     if fmt is ExportFormat.KITTY:
         return "Kitty Themes (*.conf);;All Files (*)"
+    if fmt is ExportFormat.NVIM:
+        return "Neovim Colorschemes (*.lua);;All Files (*)"
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
 def default_export_filename(theme_name: str | None, fmt: ExportFormat) -> str:
     """Build a sanitized default filename `<theme_name><ext>` for saving."""
     ext = export_extension(fmt)
+    if fmt is ExportFormat.NVIM:
+        return f"{colorscheme_name(theme_name)}{ext}"  # :colorscheme loads colors/<name>.lua
     raw = (theme_name or "").strip() or "theme"
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw).strip(" .")
     base = cleaned or "theme"
@@ -129,6 +137,8 @@ def export_palette(
         return format_ghostty(colors, roles, theme_name)
     if fmt is ExportFormat.KITTY:
         return format_kitty(colors, roles, theme_name)
+    if fmt is ExportFormat.NVIM:
+        return format_nvim(colors, roles, theme_name)
 
     entries = _build_export_entries(colors, roles)
     resolved_name = (theme_name or "").strip() or "theme"

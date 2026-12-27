@@ -28,7 +28,7 @@ This guide is a self-contained specification for consuming color themes exported
 
 ## 1. Output formats
 
-ImageThemeExtractor exports themes in six formats. Four of them carry the semantic roles directly; `Ghostty Theme` and `Kitty Theme` map them onto a terminal theme (see 1.9 and 1.10). The examples below are real, unmodified 6-color exports (`--colors 6 --bias dark --theme-name alpine_dark`) of the same palette.
+ImageThemeExtractor exports themes in seven formats. Four of them carry the semantic roles directly. `Ghostty Theme` and `Kitty Theme` map them onto a terminal theme, and `Neovim Colorscheme` builds an editor theme on that terminal theme (see 1.9, 1.10, and 1.12). The examples below are real, unmodified 6-color exports (`--colors 6 --bias dark --theme-name alpine_dark`) of the same palette.
 
 | Format (GUI label) | CLI `--format` | File extension | Value representation |
 | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ ImageThemeExtractor exports themes in six formats. Four of them carry the semant
 | `CSS Variables` | `css` | `.css` | Uppercase 6-digit hex `#RRGGBB` in `:root` |
 | `Ghostty Theme` | `ghostty` | none | Lowercase 6-digit hex `#rrggbb` in Ghostty `key = value` lines |
 | `Kitty Theme` | `kitty` | `.conf` | Lowercase 6-digit hex `#rrggbb` in Kitty `key value` lines |
+| `Neovim Colorscheme` | `nvim` | `.lua` | Lowercase 6-digit hex `"#rrggbb"` strings in a Lua table |
 
 ### 1.1 JSON (RGB)
 
@@ -184,8 +185,8 @@ Neither case occurs in standard GUI or CLI exports, which always assign a 1-to-1
 
 ### 1.8 File extensions, default filenames, and clipboard payload
 
-- **Extensions:** `.json` for both JSON formats, `.py` for Python (RGB), `.css` for CSS Variables, no extension for Ghostty Theme (Ghostty looks themes up by bare file name), and `.conf` for Kitty Theme.
-- **CLI format inference:** When `--format` is omitted on the CLI, `.css` selects CSS Variables, `.py` selects Python (RGB), `.conf` selects Kitty Theme, and any other extension (including `.json`) defaults to JSON (RGB). Ghostty Theme is never inferred; pass `--format ghostty`.
+- **Extensions:** `.json` for both JSON formats, `.py` for Python (RGB), `.css` for CSS Variables, no extension for Ghostty Theme (Ghostty looks themes up by bare file name), `.conf` for Kitty Theme, and `.lua` for Neovim Colorscheme. The Neovim default file name is the theme name in lowercase, with runs of other characters replaced by `-` (for example `moth-on-deck.lua`), because `:colorscheme` looks the scheme up by file name.
+- **CLI format inference:** When `--format` is omitted on the CLI, `.css` selects CSS Variables, `.py` selects Python (RGB), `.conf` selects Kitty Theme, `.lua` selects Neovim Colorscheme, and any other extension (including `.json`) defaults to JSON (RGB). Ghostty Theme is never inferred; pass `--format ghostty`.
 - **Default save filename (GUI):** Takes the theme name (or `"theme"` if blank), replaces runs of `<>:"/\|?*` and ASCII control characters (`0x00`–`0x1F`) with `_`, strips leading/trailing spaces and dots, falls back to `"theme"` if empty, and appends the extension unless the name already ends with it (case-insensitive).
 - **File vs. clipboard:** Saved files (GUI **Export** and CLI) end with a trailing newline (`\n`). The GUI **Copy** button places the exact same formatted text on the clipboard **without** a trailing newline. (Clicking an individual swatch card copies only its `#RRGGBB` hex code, not a theme.)
 
@@ -215,6 +216,20 @@ The 16 ANSI colors, `foreground`, `background`, `cursor`, `cursor_text_color`, a
 ### 1.11 Terminal palettes
 
 The Terminal driver (`--driver terminal`) always produces 22 colors, one per terminal slot, in this order: `background`, `foreground`, `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `bright_black` … `bright_white`, `cursor`, `cursor_text`, `selection_background`, `selection_foreground`. The JSON, Python, and CSS formats use these keys in place of role keys, with the usual naming rules (1.6), for example `--color-bright-black`. The Ghostty and Kitty formats use the slots directly. A palette has terminal slots when its keys are exactly these 22.
+
+
+### 1.12 Neovim Colorscheme
+
+A Lua colorscheme for `~/.config/nvim/colors/<name>.lua`. `<name>` is the theme name in lowercase with hyphens (`imagetheme` if empty). The file runs `highlight clear`, sets `vim.o.background` (`light` when the background is lighter than the foreground) and `vim.g.colors_name`, defines a table `c` of named colors, sets each highlight group from a `groups` table with `nvim_set_hl`, and sets `terminal_color_0`–`terminal_color_15`. Edit the `c` table to adjust a color everywhere it is used.
+
+The colors come from the terminal mapping (1.9, or the slots themselves for a Terminal-driver palette, 1.11). Derived colors are in `core/nvim.py`:
+
+- Syntax uses the ANSI colors, which are 4.5:1 on the background. Keywords and statements are magenta, functions blue, strings green, types yellow, constants and numbers cyan, preprocessor and includes bright magenta, and special characters bright cyan. Operators and delimiters are the foreground 25% toward the background, if that keeps 4.5:1.
+- `comment` is the background blended toward the foreground until 3:1 (italic). Line numbers stop at 2.2:1, borders at 1.6:1, and whitespace markers at 1.45:1.
+- Floats, menus, the status line, the cursor line, search, matching brackets, and diff lines use the background tinted toward the foreground or an ANSI color. The tint is reduced until the foreground keeps 4.5:1 on it. Diagnostic virtual text uses its own color on a 10% tint of that color.
+- Diagnostics: error red, warning yellow, info blue, hint cyan, ok green. Git signs and the `Added`/`Changed`/`Removed` groups use green, blue, and red.
+- The cursor, the current line number, the selected tab, and `IncSearch` use the cursor color.
+- Tree-sitter groups link to these groups through Neovim's defaults. The scheme also sets the groups that Neovim colors itself, such as `@variable`.
 
 ---
 

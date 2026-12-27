@@ -743,3 +743,32 @@ When a setting that Extract depends on changes, the Example Scene or Terminal Pr
 - `src/imagethemeextractor/ui/widgets/example_scene.py`, `ui/widgets/terminal_preview.py` — `clear(message)`.
 - `tests/test_stale_preview.py` — Each setting clears and restores the preview, modifiers and roles do not clear it, the Terminal Preview clears too, and saved palettes are never stale.
 - `README.md` — Documented the stale preview.
+
+## 2026-12-26.4 Add Neovim Colorscheme export format
+
+Author: claude-code/claude-opus-5-5
+Areas: core, cli, tests, docs
+
+### Summary
+
+Added a seventh export format, `Neovim Colorscheme` (`--format nvim`, or a `.lua` destination). The format writes a Lua colorscheme for `~/.config/nvim/colors/`. The scheme covers the editor UI, syntax, Tree-sitter, diagnostics, diffs, git signs, LSP references, and the built-in terminal colors.
+
+### Outcomes
+
+- `core/nvim.py` builds the scheme on the terminal mapping, so the scheme works with every driver. Terminal-driver palettes are used as they are.
+- The output defines a named color table `c` and a `groups` table, so users can edit one color and change it everywhere.
+- The default file name is a slug of the theme name (`moth-on-deck.lua`) that matches `vim.g.colors_name`, because `:colorscheme` looks the scheme up by file name.
+- Loaded the exported schemes in headless Neovim 0.12 and checked `colors_name`, `background`, highlight values, and terminal colors. A test does this when `nvim` is installed. Checked rendered mock editor windows for the Terminal, Slots, and Balance drivers in Light and Dark.
+- Verification: `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes.
+
+### Decisions
+
+- **D-047**: Neovim syntax colors come from the ANSI colors of the terminal mapping, not from the UI roles. The terminal mapping already guarantees hue spread and 4.5:1 legibility, and the editor then matches the terminal theme from the same image. Editor surfaces are tints of the background, reduced until the foreground keeps 4.5:1.
+- **D-048**: Comments are the foreground faded to 3:1 against the background, not ANSI 8. On light themes ANSI 8 is nearly as dark as the foreground, so it does not read as dim.
+
+### Changelog
+
+- `src/imagethemeextractor/core/nvim.py` — New Neovim palette, highlight groups, and Lua formatter.
+- `src/imagethemeextractor/core/exporters.py`, `core/recipes.py`, `cli.py` — `ExportFormat.NVIM`, the `nvim` format key, `.lua` inference, and the slug file name.
+- `tests/test_nvim.py` — Layout, group and color references, legibility across drivers and biases, verbatim terminal slots, naming, CLI inference, and loading in Neovim.
+- `README.md`, `INTEGRATE.md` — Documented the Neovim format.
